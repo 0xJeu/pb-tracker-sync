@@ -658,7 +658,7 @@ public class PbTrackerPlugin extends Plugin
 		Player localPlayer = client.getLocalPlayer();
 		if (localPlayer != null && localPlayer.getName() != null)
 		{
-			String displayName = localPlayer.getName();
+			String displayName = Text.sanitize(localPlayer.getName());
 			LocalProfileLoadCoordinator.Decision decision =
 				localProfileLoadCoordinator.onLoginState(forAccountHash, displayName, System.currentTimeMillis());
 			if (decision != LocalProfileLoadCoordinator.Decision.LOAD)
@@ -702,7 +702,7 @@ public class PbTrackerPlugin extends Plugin
 			Player player = entry.getPlayer();
 			if (player != null && player.getName() != null)
 			{
-				addLookupMenuEntry(entry, player.getName());
+				addLookupMenuEntry(entry, Text.sanitize(player.getName()));
 			}
 			return;
 		}
@@ -1200,7 +1200,7 @@ public class PbTrackerPlugin extends Plugin
 			return;
 		}
 
-		String localPlayerName = client.getLocalPlayer() == null ? null : client.getLocalPlayer().getName();
+		String localPlayerName = client.getLocalPlayer() == null || client.getLocalPlayer().getName() == null ? null : Text.sanitize(client.getLocalPlayer().getName());
 		String playerName = resolvePbrPlayerName(
 			chatMessage.getName(),
 			chatMessage.getType() == ChatMessageType.PRIVATECHATOUT,
@@ -1491,9 +1491,9 @@ public class PbTrackerPlugin extends Plugin
 
 		Widget titleWidget = client.getWidget(InterfaceID.Journalscroll.TITLE);
 		String ownerName = titleWidget == null ? null : extractAdventureLogOwnerName(Text.removeTags(titleWidget.getText()));
-		String localPlayerName = client.getLocalPlayer() == null ? null : client.getLocalPlayer().getName();
+		String localPlayerName = client.getLocalPlayer() == null || client.getLocalPlayer().getName() == null ? null : Text.sanitize(client.getLocalPlayer().getName());
 
-		if (ownerName != null && localPlayerName != null && !ownerName.equalsIgnoreCase(localPlayerName))
+		if (isAnotherPlayersAdventureLog(ownerName, localPlayerName))
 		{
 			// Guests can right-click and read another player's Adventure Log
 			// in their POH - the widget then shows the HOUSE OWNER's data,
@@ -1960,6 +1960,11 @@ public class PbTrackerPlugin extends Plugin
 	 * Opens the current account's PB tracker profile page in the system
 	 * browser - mirrors Wise Old Man's "open my profile" feature.
 	 */
+	static boolean isAnotherPlayersAdventureLog(String ownerName, String localPlayerName)
+	{
+		return ownerName != null && localPlayerName != null && !ownerName.equalsIgnoreCase(Text.sanitize(localPlayerName));
+	}
+
 	private void openProfile()
 	{
 		if (client.getLocalPlayer() == null || client.getLocalPlayer().getName() == null)
@@ -1968,7 +1973,7 @@ public class PbTrackerPlugin extends Plugin
 			return;
 		}
 
-		String url = buildProfileUrl(client.getLocalPlayer().getName());
+		String url = buildProfileUrl(Text.sanitize(client.getLocalPlayer().getName()));
 		LinkBrowser.browse(url);
 	}
 
@@ -2039,7 +2044,8 @@ public class PbTrackerPlugin extends Plugin
 			return;
 		}
 
-		String name = client.getLocalPlayer().getName();
+		// Player.getName() keeps chat icon tags (e.g. <img=2>); the site stores the plain RSN.
+		String name = Text.sanitize(client.getLocalPlayer().getName());
 		String hash = accountHash != null ? accountHash : String.valueOf(client.getAccountHash());
 		String suffix = statusNote != null ? " " + statusNote : "";
 		String fingerprint = usesAutomaticSyncGuards(force) ? buildSyncFingerprint(hash, pbs) : null;
