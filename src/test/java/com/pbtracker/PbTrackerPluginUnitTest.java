@@ -711,4 +711,15 @@ public class PbTrackerPluginUnitTest
 		assertNull(PbTrackerPlugin.extractAdventureLogOwnerName("Adventure Log"));
 		assertNull(PbTrackerPlugin.extractAdventureLogOwnerName("Collection log"));
 	}
+
+	@Test
+	public void adventureLogOwnerCheckIgnoresNameIconTags()
+	{
+		// Player.getName() keeps chat icon tags; the Counters title does not.
+		assertFalse(PbTrackerPlugin.isAnotherPlayersAdventureLog("Luq", "<img=103><img=91>Luq"));
+		assertFalse(PbTrackerPlugin.isAnotherPlayersAdventureLog("Blitzen", "blitzen"));
+		assertTrue(PbTrackerPlugin.isAnotherPlayersAdventureLog("Dad", "<img=2>Blitzen"));
+		assertFalse(PbTrackerPlugin.isAnotherPlayersAdventureLog(null, "Blitzen"));
+		assertFalse(PbTrackerPlugin.isAnotherPlayersAdventureLog("Dad", null));
+	}
 }
