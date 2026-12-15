@@ -41,12 +41,20 @@ class SyncClient
 
 	void sync(String accountHash, String displayName, Map<String, Double> pbs, String installSecret, Callback callback)
 	{
-		if (pbs.isEmpty())
+		sync(accountHash, displayName, pbs, List.of(), installSecret, callback);
+	}
+
+	/** Same as above, plus PBs the plugin's guards refused to send (diagnostics only). */
+	void sync(String accountHash, String displayName, Map<String, Double> pbs, List<SkippedPb> skipped,
+		String installSecret, Callback callback)
+	{
+		if (pbs.isEmpty() && skipped.isEmpty())
 		{
 			return;
 		}
 
-		SyncPayload payload = new SyncPayload(accountHash, displayName, pbs, installSecret);
+		SyncPayload payload = new SyncPayload(accountHash, displayName, pbs, installSecret,
+			skipped.isEmpty() ? null : skipped);
 		String json = gson.toJson(payload);
 
 		String base = config.apiBaseUrl() == null ? "" : config.apiBaseUrl().replaceAll("/+$", "");
@@ -284,13 +292,32 @@ class SyncClient
 		final String displayName;
 		final Map<String, Double> pbs;
 		final String installSecret;
+		// Gson omits null, so older payloads are unchanged when nothing was skipped.
+		final List<SkippedPb> skipped;
 
-		SyncPayload(String accountHash, String displayName, Map<String, Double> pbs, String installSecret)
+		SyncPayload(String accountHash, String displayName, Map<String, Double> pbs, String installSecret,
+			List<SkippedPb> skipped)
 		{
 			this.accountHash = accountHash;
 			this.displayName = displayName;
 			this.pbs = pbs;
 			this.installSecret = installSecret;
+			this.skipped = skipped;
+		}
+	}
+
+	/** A PB the plugin refused to send, and why: below_floor, phase_leak or delve_leak. */
+	static final class SkippedPb
+	{
+		final String boss;
+		final double seconds;
+		final String reason;
+
+		SkippedPb(String boss, double seconds, String reason)
+		{
+			this.boss = boss;
+			this.seconds = seconds;
+			this.reason = reason;
 		}
 	}
 

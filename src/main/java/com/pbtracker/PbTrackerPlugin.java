@@ -320,6 +320,7 @@ public class PbTrackerPlugin extends Plugin
 	private boolean journalScrollLoaded;
 	private boolean doomScoreboardLoaded;
 	private final DelveChatCapture delveChatCapture = new DelveChatCapture();
+	private final SkippedPbQueue skippedPbs = new SkippedPbQueue();
 	private Dt2Scoreboard pendingDt2Scoreboard;
 	private final Object loginSyncLock = new Object();
 	private final LoginSyncSession loginSyncSession = new LoginSyncSession();
@@ -818,12 +819,16 @@ public class PbTrackerPlugin extends Plugin
 			{
 				log.debug("Skipping {} PB {}s: equals a Doom delve time seen this session", boss, seconds);
 				setStatus("Skipped a " + titleCase(boss) + " PB that matches a Doom delve time (a RuneLite chat-tracking mix-up).");
+				skippedPbs.add(canonicalBossKey(boss), seconds, "delve_leak");
+				syncPbs(new HashMap<>());
 				return;
 			}
 			if (delveChatCapture.isUnpairedPbLeak(client.getAccountHash(), seconds, client.getTickCount()))
 			{
 				log.debug("Skipping {} PB {}s: matches a mid-fight chat time, not a kill", boss, seconds);
 				setStatus("Skipped a " + titleCase(boss) + " PB that matches a mid-fight phase time (a RuneLite chat-tracking mix-up).");
+				skippedPbs.add(canonicalBossKey(boss), seconds, "phase_leak");
+				syncPbs(new HashMap<>());
 				return;
 			}
 			Map<String, Double> single = new HashMap<>();
@@ -1330,8 +1335,9 @@ public class PbTrackerPlugin extends Plugin
 		private final Map<String, Double> sent = new HashMap<>();
 		// account hash -> every delve PB time chat reported this session, in
 		// any precision (RuneLite leaks whole-second ones too).
-		// Also holds any time isUnpairedPbLeak flagged, so bulk syncs skip it too.
 		private final Map<Long, Set<Double>> delveTimesSeen = new HashMap<>();
+		// account hash -> times isUnpairedPbLeak flagged, so bulk syncs skip them too.
+		private final Map<Long, Set<Double>> phaseLeakTimes = new HashMap<>();
 		// account hash -> time from any game "duration ... personal best" line -> last tick it appeared.
 		private final Map<Long, Map<Double, Integer>> chatPbTicks = new HashMap<>();
 
@@ -1371,7 +1377,7 @@ public class PbTrackerPlugin extends Plugin
 			{
 				if (Math.abs(seen.getKey() - seconds) < 0.005 && tick - seen.getValue() > PAIRED_TICK_WINDOW)
 				{
-					delveTimesSeen.computeIfAbsent(accountHash, k -> new HashSet<>()).add(seconds);
+					phaseLeakTimes.computeIfAbsent(accountHash, k -> new HashSet<>()).add(seconds);
 					return true;
 				}
 			}
@@ -1403,6 +1409,19 @@ public class PbTrackerPlugin extends Plugin
 		 * still go out in a later bulk sync; persist the skipped pairs if that
 		 * shows up in practice.
 		 */
+		/** True when isUnpairedPbLeak already flagged this time for the account this session. */
+		synchronized boolean isKnownPhaseLeak(long accountHash, double seconds)
+		{
+			for (double seen : phaseLeakTimes.getOrDefault(accountHash, Set.of()))
+			{
+				if (Math.abs(seen - seconds) < 0.005)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
 		synchronized boolean isLikelyDelveLeak(long accountHash, String bossKey, double seconds)
 		{
 			if (bossKey.trim().toLowerCase().startsWith("doom of mokhaiotl"))
@@ -1959,7 +1978,19 @@ public class PbTrackerPlugin extends Plugin
 			String key = entry.getKey();
 			// A leaked Doom delve time stays in RuneLite's config until the next
 			// real kill of that boss, so filter it here as well as live.
-			if (shouldSyncRawPersonalBest(key) && !delveChatCapture.isLikelyDelveLeak(hash, key, entry.getValue()))
+			if (!shouldSyncRawPersonalBest(key))
+			{
+				continue;
+			}
+			if (delveChatCapture.isLikelyDelveLeak(hash, key, entry.getValue()))
+			{
+				skippedPbs.add(canonicalBossKey(key), entry.getValue(), "delve_leak");
+			}
+			else if (delveChatCapture.isKnownPhaseLeak(hash, entry.getValue()))
+			{
+				skippedPbs.add(canonicalBossKey(key), entry.getValue(), "phase_leak");
+			}
+			else
 			{
 				pbs.put(canonicalBossKey(key), entry.getValue());
 			}
@@ -2123,14 +2154,21 @@ public class PbTrackerPlugin extends Plugin
 
 	private void syncPbs(Map<String, Double> pbs, String statusNote, boolean force, String startedStatus)
 	{
-		Map<String, Double> reasonable = new HashMap<>(pbs);
-		reasonable.entrySet().removeIf(e -> !TrackedBosses.isReasonableTime(e.getKey(), e.getValue()));
-		if (reasonable.size() < pbs.size())
+		Map<String, Double> reasonable = new HashMap<>();
+		for (Map.Entry<String, Double> entry : pbs.entrySet())
 		{
-			log.debug("Skipping impossible PB time(s): {}", pbs);
+			if (TrackedBosses.isReasonableTime(entry.getKey(), entry.getValue()))
+			{
+				reasonable.put(entry.getKey(), entry.getValue());
+			}
+			else
+			{
+				log.debug("Skipping impossible {} PB {}s", entry.getKey(), entry.getValue());
+				skippedPbs.add(entry.getKey(), entry.getValue(), "below_floor");
+			}
 		}
 		pbs = reasonable;
-		if (pbs.isEmpty() || client.getLocalPlayer() == null || client.getLocalPlayer().getName() == null)
+		if (client.getLocalPlayer() == null || client.getLocalPlayer().getName() == null)
 		{
 			return;
 		}
@@ -2138,6 +2176,11 @@ public class PbTrackerPlugin extends Plugin
 		// Player.getName() keeps chat icon tags (e.g. <img=2>); the site stores the plain RSN.
 		String name = Text.sanitize(client.getLocalPlayer().getName());
 		String hash = accountHash != null ? accountHash : String.valueOf(client.getAccountHash());
+		if (pbs.isEmpty())
+		{
+			sendSkippedOnly(hash, name);
+			return;
+		}
 		String suffix = statusNote != null ? " " + statusNote : "";
 		String fingerprint = usesAutomaticSyncGuards(force) ? buildSyncFingerprint(hash, pbs) : null;
 		// Always computed (even when force=true) so the successful-response
@@ -2181,6 +2224,7 @@ public class PbTrackerPlugin extends Plugin
 				scheduleRecoveryRetry(hash);
 			}
 			setStatusIfCurrent(hash, "No PB changes since last successful sync" + suffix);
+			sendSkippedOnly(hash, name);
 			return;
 		}
 		if (startedStatus != null)
@@ -2190,7 +2234,7 @@ public class PbTrackerPlugin extends Plugin
 
 		try
 		{
-			syncClient.sync(hash, name, pbs, installSecret, new Callback()
+			syncClient.sync(hash, name, pbs, skippedPbs.drain(), installSecret, new Callback()
 			{
 				@Override
 				public void onFailure(Call call, IOException e)
@@ -2277,6 +2321,33 @@ public class PbTrackerPlugin extends Plugin
 			}
 			throw ex;
 		}
+	}
+
+	/**
+	 * Reports pending skipped PBs on their own when no PB sync is going out.
+	 * Best-effort diagnostics: never while install recovery is blocking syncs,
+	 * no status text, and failures are dropped.
+	 */
+	private void sendSkippedOnly(String hash, String name)
+	{
+		if (skippedPbs.isEmpty() || !config.autoSync() || !installRecoveryCircuitBreaker.isClear(hash))
+		{
+			return;
+		}
+		syncClient.sync(hash, name, Map.of(), skippedPbs.drain(), installSecret, new Callback()
+		{
+			@Override
+			public void onFailure(Call call, IOException e)
+			{
+				log.debug("Skipped-PB report failed", e);
+			}
+
+			@Override
+			public void onResponse(Call call, Response response)
+			{
+				response.close();
+			}
+		});
 	}
 
 	static boolean usesAutomaticSyncGuards(boolean force)
