@@ -159,6 +159,8 @@ final class BossIcons
 	private static Map<String, Integer> buildSpriteIds()
 	{
 		Map<String, Integer> m = new HashMap<>();
+		// RuneLite SpriteID.IconBoss25x25.THE_FRACTURED_ARCHIVE.
+		m.put("fractured_archive", 8360);
 		m.put("abyssal_sire", 4276);
 		m.put("alchemical_hydra", 4289);
 		m.put("amoxliatl", 5639);

@@ -237,6 +237,8 @@ public class PbTrackerPlugin extends Plugin
 	static
 	{
 		BOSS_ALIASES.put("tob", "theatre of blood");
+		BOSS_ALIASES.put("tfa", "fractured archive");
+		BOSS_ALIASES.put("the fractured archive", "fractured archive");
 		BOSS_ALIASES.put("cox", "chambers of xeric");
 		BOSS_ALIASES.put("toa", "tombs of amascut");
 		BOSS_ALIASES.put("jad", "tzhaar fight cave");
@@ -284,6 +286,9 @@ public class PbTrackerPlugin extends Plugin
 	private Client client;
 
 	@Inject
+	private net.runelite.client.callback.ClientThread clientThread;
+
+	@Inject
 	private PbTrackerConfig config;
 
 	@Inject
@@ -311,6 +316,9 @@ public class PbTrackerPlugin extends Plugin
 	private String installSecret;
 	private boolean journalScrollLoaded;
 	private boolean doomScoreboardLoaded;
+	private static final String TFA_CACHE_GROUP = "pbtrackerTfa";
+	private int tfaReadCountdown;
+	private Map<String, Double> lastTfaCapture = Map.of();
 	private final DelveChatCapture delveChatCapture = new DelveChatCapture();
 	private Dt2Scoreboard pendingDt2Scoreboard;
 	private final Object loginSyncLock = new Object();
@@ -512,6 +520,7 @@ public class PbTrackerPlugin extends Plugin
 	{
 		String currentAccountHash = String.valueOf(client.getAccountHash());
 		accountHash = currentAccountHash;
+		lastTfaCapture = Map.of();
 		recoveryRetryCoordinator.activateAccount(currentAccountHash);
 		if (config.syncOnLogin())
 		{
@@ -748,6 +757,11 @@ public class PbTrackerPlugin extends Plugin
 	{
 		if (SETTINGS_GROUP.equals(event.getGroup()))
 		{
+			if ("autoSync".equals(event.getKey()) && "true".equals(event.getNewValue()))
+			{
+				// Re-read the still-open board after switching auto-sync on.
+				clientThread.invokeLater(() -> lastTfaCapture = Map.of());
+			}
 			// The config panel has no notion of a "button" - toggling a
 			// checkbox to trigger an action is the usual RuneLite idiom for
 			// this. We deliberately don't reset it back programmatically:
@@ -832,6 +846,8 @@ public class PbTrackerPlugin extends Plugin
 	 */
 	static boolean shouldSyncRawPersonalBest(String key)
 	{
+		// Chat does not identify the encounter/team size; read Personal scoreboard cells instead.
+		if (key.trim().toLowerCase(java.util.Locale.ROOT).replaceFirst("^the ", "").startsWith("fractured archive")) return false;
 		return !looksLikeRaidVariant(key);
 	}
 
@@ -1074,7 +1090,7 @@ public class PbTrackerPlugin extends Plugin
 	{
 		if ("solo".equals(sizeArg))
 		{
-			return paren.equals("solo") || paren.startsWith("solo ");
+			return paren.equals("solo") || paren.startsWith("solo ") || paren.equals("1 player");
 		}
 		return paren.equals(sizeArg + " player") || paren.startsWith(sizeArg + " player");
 	}
@@ -1270,6 +1286,11 @@ public class PbTrackerPlugin extends Plugin
 	@Subscribe
 	public void onWidgetLoaded(WidgetLoaded event)
 	{
+		if (event.getGroupId() == TfaScoreboard.GROUP)
+		{
+			tfaReadCountdown = 0;
+			lastTfaCapture = Map.of();
+		}
 		if (event.getGroupId() == InterfaceID.JOURNALSCROLL)
 		{
 			// Adventure Log "Counters" page just opened - the actual widget text
@@ -1470,6 +1491,11 @@ public class PbTrackerPlugin extends Plugin
 	@Subscribe
 	public void onGameTick(GameTick event)
 	{
+		if (tfaReadCountdown-- <= 0)
+		{
+			tfaReadCountdown = 4;
+			captureTfaScoreboard();
+		}
 		if (doomScoreboardLoaded)
 		{
 			doomScoreboardLoaded = false;
@@ -1583,7 +1609,10 @@ public class PbTrackerPlugin extends Plugin
 				continue;
 			}
 
-			pbs.put(buildKey(currentHeading, descriptor), seconds);
+			String key = buildKey(currentHeading, descriptor);
+			if (key.toLowerCase(java.util.Locale.ROOT).startsWith("fractured archive")
+				&& !TrackedBosses.isTracked(key)) continue;
+			pbs.put(key, seconds);
 			syncedAdventureLogHeadings.add(currentHeading.toLowerCase());
 		}
 
@@ -1765,15 +1794,39 @@ public class PbTrackerPlugin extends Plugin
 		return name;
 	}
 
-	/**
-	 * Turns a heading ("Theatre of Blood") and a raw descriptor ("Room time -
-	 * (Team size: 3 player)") into a clean, unambiguous sync key like
-	 * "Theatre of Blood - Fastest Room (3 player)". Bare "kill"/"run" (no
-	 * team size, single-stat bosses) just use the heading as-is.
-	 */
-	private static String buildKey(String heading, String descriptor)
+	private void captureTfaScoreboard()
 	{
-		String normalizedHeading = canonicalBossKey(heading);
+		if (client.getGameState() != GameState.LOGGED_IN || client.getLocalPlayer() == null
+			|| configManager.getRSProfileKey() == null) return;
+		Widget table = client.getWidget(TfaScoreboard.TABLES);
+		if (table == null || table.isHidden())
+		{
+			lastTfaCapture = Map.of();
+			return;
+		}
+		Map<String, Double> pbs = TfaScoreboard.parse(TfaScoreboard.cells(table));
+		if (Boolean.getBoolean("pbtracker.localTest") && !pbs.isEmpty()) log.debug("TFA Personal records parsed: {}", pbs);
+		if (pbs.isEmpty()) return;
+		if (pbs.equals(lastTfaCapture)) return;
+		lastTfaCapture = new LinkedHashMap<>(pbs);
+		Map<String, Double> best = new LinkedHashMap<>();
+		for (Map.Entry<String, Double> entry : pbs.entrySet())
+		{
+			if (!TrackedBosses.isTracked(entry.getKey())) continue;
+			Double cached = configManager.getRSProfileConfiguration(TFA_CACHE_GROUP, entry.getKey(), double.class);
+			double seconds = cached != null && cached > 0 && Double.isFinite(cached)
+				? Math.min(cached, entry.getValue()) : entry.getValue();
+			if ((cached == null || Double.compare(cached, seconds) != 0))
+				configManager.setRSProfileConfiguration(TFA_CACHE_GROUP, entry.getKey(), seconds);
+			best.put(entry.getKey(), seconds);
+		}
+		if (config.autoSync()) syncPbs(best);
+	}
+
+	/** Turns an Adventure Log heading/descriptor into the same key as board capture. */
+	static String buildKey(String heading, String descriptor)
+	{
+		String normalizedHeading = canonicalBossKey(heading).replaceFirst("(?i)^the fractured archive", "Fractured Archive");
 		if (descriptor.equals("kill") || descriptor.equals("run"))
 		{
 			return normalizedHeading;
@@ -1819,7 +1872,8 @@ public class PbTrackerPlugin extends Plugin
 			.replaceAll("[()]", "")
 			.trim();
 
-		return normalizedHeading + " - " + label + (detail.isEmpty() ? "" : " (" + detail + ")");
+		String key = normalizedHeading + " - " + label + (detail.isEmpty() ? "" : " (" + detail + ")");
+		return key;
 	}
 
 	private static Double parseTimeString(String timeString)
@@ -1882,6 +1936,12 @@ public class PbTrackerPlugin extends Plugin
 		}
 
 		String unsyncedNote = buildUnsyncedDuplicatesNote(raw);
+		// Captures are scoped to the current RuneLite account profile.
+		for (String key : configManager.getRSProfileConfigurationKeys(TFA_CACHE_GROUP, profileKey, ""))
+		{
+			Double seconds = configManager.getRSProfileConfiguration(TFA_CACHE_GROUP, key, double.class);
+			if (TrackedBosses.isTracked(key) && seconds != null && seconds > 0 && Double.isFinite(seconds)) pbs.put(key, seconds);
+		}
 
 		if (pbs.isEmpty())
 		{

@@ -37,9 +37,9 @@ final class BossGroups
 		}
 	}
 
-	private static final List<String> RAID_PREFIXES = List.of("chambers of xeric", "theatre of blood", "tombs of amascut");
+	private static final List<String> RAID_PREFIXES = List.of("chambers of xeric", "theatre of blood", "tombs of amascut", "fractured archive");
 	private static final List<String> GROUPED_BOSS_PREFIXES = List.of(
-		"chambers of xeric", "theatre of blood", "tombs of amascut", "the nightmare"
+		"chambers of xeric", "theatre of blood", "tombs of amascut", "the nightmare", "fractured archive"
 	);
 
 	// The 6 Tzhaar-Ket-Rak challenges are separate boss keys entirely (no
@@ -132,6 +132,10 @@ final class BossGroups
 	static boolean isGroupedVariant(String key)
 	{
 		String lower = key.trim().toLowerCase();
+		if (lower.startsWith("fractured archive"))
+		{
+			return TrackedBosses.isTracked(key);
+		}
 		if (lower.startsWith(TZHAAR_CHALLENGE_PREFIX) || TrackedBosses.isDoomTimedDelve(lower))
 		{
 			return true;
@@ -452,7 +456,9 @@ final class BossGroups
 		{
 			if (group.heading.equals(baseLabel) || group.heading.startsWith(baseLabel + " - "))
 			{
-				String modeLabel = group.heading.equals(baseLabel) ? "Normal" : group.heading.substring(baseLabel.length() + 3);
+				String modeLabel = group.heading.equals(baseLabel)
+					? (base.equalsIgnoreCase("fractured archive") ? "Overall" : "Normal")
+					: group.heading.substring(baseLabel.length() + 3);
 				modes.add(new RaidMode(modeLabel, group.variants));
 			}
 		}

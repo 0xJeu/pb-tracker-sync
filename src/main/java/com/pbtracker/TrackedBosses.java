@@ -10,6 +10,9 @@ import java.util.regex.Pattern;
  */
 final class TrackedBosses
 {
+	private static final Pattern TFA_RECORD = Pattern.compile(
+		"^fractured archive(?: - (?:archive guardian|ezekiel|bork and the smorks|moia|dreadnoth the jellied|the dagon'hai|xarth|ocellus))? - fastest overall \\([1-8] player\\)$"
+	);
 	private static final Pattern DOOM_TIMED_DELVE = Pattern.compile(
 		"^doom of mokhaiotl - delve (?:[1-8]|8\\+)$"
 	);
@@ -39,6 +42,10 @@ final class TrackedBosses
 		if (normalized.startsWith("the "))
 		{
 			normalized = normalized.substring(4);
+		}
+		if (normalized.startsWith("fractured archive"))
+		{
+			return normalized.equals("fractured archive") || TFA_RECORD.matcher(normalized).matches();
 		}
 		if (isDoomTimedDelve(normalized))
 		{

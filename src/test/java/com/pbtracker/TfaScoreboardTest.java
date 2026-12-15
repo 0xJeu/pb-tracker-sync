@@ -1,0 +1,144 @@
+package com.pbtracker;
+
+import java.awt.Rectangle;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class TfaScoreboardTest
+{
+	private TfaScoreboard.Cell cell(String text, int x, int y)
+	{
+		return new TfaScoreboard.Cell(text, new Rectangle(x, y, 90, 20));
+	}
+
+	private List<TfaScoreboard.Cell> table(String section)
+	{
+		return new ArrayList<>(List.of(cell(section, 10, 10), cell("Personal", 150, 10),
+			cell("Global", 250, 10), cell("Global Today", 350, 10), cell("World Today", 450, 10),
+			cell("Completions", 10, 40), cell("123", 150, 40), cell("Completion Time", 10, 70),
+			cell("1 Player", 10, 100), cell("27:54.60", 150, 100), cell("19:00.00", 250, 100),
+			cell("1:00.00", 350, 100), cell("2:00.00", 450, 100),
+			cell("8 Players", 10, 130), cell("18:20.40", 150, 130), cell("12:00.00", 250, 130)));
+	}
+
+	@Test public void capturesPersonalOnlyAndPreservesPrecision()
+	{
+		Map<String, Double> result = TfaScoreboard.parse(table("Overall"));
+		assertEquals(2, result.size());
+		assertEquals(1674.6, result.get("Fractured Archive - Fastest Overall (1 player)"), .0001);
+		assertEquals(1100.4, result.get("Fractured Archive - Fastest Overall (8 player)"), .0001);
+	}
+
+	@Test public void encounterLabelsNeverBecomeStandaloneBosses()
+	{
+		Map<String, Double> result = TfaScoreboard.parse(table("Ocellus"));
+		assertTrue(result.containsKey("Fractured Archive - Ocellus - Fastest Overall (1 player)"));
+		result.keySet().forEach(key -> assertTrue(TrackedBosses.isTracked(key)));
+	}
+
+	@Test public void everySectionAndTeamSizeUsesTheSameCanonicalContract()
+	{
+		List<String> keys = new ArrayList<>();
+		for (String section : List.of("Overall", "Archive Guardian", "Ezekiel", "Bork and the Smorks",
+			"Moia", "Dreadnoth the Jellied", "The Dagon'hai", "Xarth", "Ocellus"))
+		{
+			for (int size = 1; size <= 8; size++)
+			{
+				List<TfaScoreboard.Cell> cells = table(section);
+				cells.removeIf(c -> c.bounds.y == 130);
+				cells.set(8, cell(size + " Player", 10, 100));
+				Map<String, Double> parsed = TfaScoreboard.parse(cells);
+				assertEquals(1, parsed.size());
+				String key = parsed.keySet().iterator().next();
+				assertTrue(TrackedBosses.isTracked(key));
+				keys.add(key);
+			}
+		}
+		assertEquals(72, new java.util.HashSet<>(keys).size());
+		assertEquals(1, BossGroups.getRaidBases(keys).size());
+		assertEquals(9, BossGroups.getRaidModes(keys, "fractured archive").size());
+	}
+
+	@Test public void missingOrAmbiguousHeadersFailClosed()
+	{
+		List<TfaScoreboard.Cell> cells = table("Overall");
+		cells.removeIf(c -> c.text.equals("Personal"));
+		assertTrue(TfaScoreboard.parse(cells).isEmpty());
+		cells = table("Overall");
+		cells.add(cell("Personal", 160, 10));
+		assertTrue(TfaScoreboard.parse(cells).isEmpty());
+		assertTrue(TfaScoreboard.parse(table("Party")).isEmpty());
+	}
+
+	@Test public void noTimeRoundedTimeInvalidAndDuplicateRowsAreNotGuessed()
+	{
+		for (String raw : List.of("-", "27:54", "0:00.00", "1:99.00", "not a time"))
+		{
+			List<TfaScoreboard.Cell> cells = table("Overall");
+			cells.set(9, cell(raw, 150, 100));
+			assertEquals(1, TfaScoreboard.parse(cells).size());
+		}
+		List<TfaScoreboard.Cell> cells = table("Overall");
+		cells.add(cell("1 Player", 10, 160));
+		assertTrue(TfaScoreboard.parse(cells).isEmpty());
+	}
+
+	@Test public void practiceAndGlobalOnlyTablesAreNotPersonalPbs()
+	{
+		List<TfaScoreboard.Cell> cells = table("Overall");
+		cells.add(cell("Practice Mode", 0, 0));
+		assertTrue(TfaScoreboard.parse(cells).isEmpty());
+		cells = table("Overall");
+		cells.removeIf(c -> c.bounds.x == 150 && c.bounds.y > 10);
+		assertTrue(TfaScoreboard.parse(cells).isEmpty());
+	}
+
+	@Test public void newKeysAreStrictAndRawChatPbIsBlocked()
+	{
+		assertTrue(TrackedBosses.isTracked("Fractured Archive"));
+		assertTrue(TrackedBosses.isTracked("Fractured Archive - Fastest Overall (1 player)"));
+		assertFalse(TrackedBosses.isTracked("Fractured Archive - Fastest Overall (9 player)"));
+		assertFalse(TrackedBosses.isTracked("Fractured Archive - Global - Fastest Overall (1 player)"));
+		assertFalse(TrackedBosses.isTracked("Fractured Archive - Practice - Fastest Overall (1 player)"));
+		assertFalse(PbTrackerPlugin.shouldSyncRawPersonalBest("fractured archive"));
+		assertEquals("fractured archive", PbTrackerPlugin.resolveBossAlias("tfa"));
+	}
+
+	@Test public void chatLookupSoloAndNumericSizeNeverSubstituteAnEncounter()
+	{
+		SyncClient.PbEntryDto overall = new SyncClient.PbEntryDto();
+		overall.boss = "fractured archive - fastest overall (1 player)";
+		overall.timeSeconds = 1674.6;
+		SyncClient.PbEntryDto encounter = new SyncClient.PbEntryDto();
+		encounter.boss = "fractured archive - ocellus - fastest overall (1 player)";
+		encounter.timeSeconds = 100.2;
+		assertSame(overall, PbTrackerPlugin.findPbrMatch(List.of(encounter, overall), "fractured archive", "solo", null));
+		assertSame(overall, PbTrackerPlugin.findPbrMatch(List.of(encounter, overall), "fractured archive", "1", null));
+		assertNull(PbTrackerPlugin.findPbrMatch(List.of(encounter), "fractured archive", "solo", null));
+	}
+
+	@Test public void raidGroupingHasOneBaseWithEncounterChoices()
+	{
+		List<String> keys = List.of("Fractured Archive - Fastest Overall (1 player)",
+			"Fractured Archive - Ocellus - Fastest Overall (8 player)");
+		assertEquals(BossGroups.Category.RAIDS, BossGroups.categorize(keys.get(0)));
+		assertEquals(1, BossGroups.getRaidBases(keys).size());
+		assertEquals(2, BossGroups.getRaidModes(keys, "fractured archive").size());
+		assertEquals("Overall", BossGroups.getRaidModes(keys, "fractured archive").get(0).modeLabel);
+		assertFalse(BossGroups.isGroupedVariant("Fractured Archive - Global - Fastest Overall (1 player)"));
+		assertEquals(Integer.valueOf(8360), BossIcons.spriteIdFor(keys.get(0)));
+	}
+
+	@Test public void adventureLogUsesTheSameCanonicalKeysAsTheScoreboard()
+	{
+		assertEquals("Fractured Archive", PbTrackerPlugin.buildKey("The Fractured Archive", "run"));
+		assertEquals("Fractured Archive", PbTrackerPlugin.buildKey("The Fractured Archive", "kill"));
+		assertEquals("Fractured Archive - Fastest Overall (3 player)",
+			PbTrackerPlugin.buildKey("The Fractured Archive", "Overall time - (Team size: 3 player)"));
+		assertEquals("Fractured Archive - Ocellus - Fastest Overall (8 player)",
+			PbTrackerPlugin.buildKey("The Fractured Archive - Ocellus", "Overall time - (Team size: 8 player)"));
+	}
+}
