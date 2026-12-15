@@ -846,8 +846,10 @@ public class PbTrackerPlugin extends Plugin
 	 */
 	static boolean shouldSyncRawPersonalBest(String key)
 	{
-		// Chat does not identify the encounter/team size; read Personal scoreboard cells instead.
-		if (key.trim().toLowerCase(java.util.Locale.ROOT).replaceFirst("^the ", "").startsWith("fractured archive")) return false;
+		// The bare chat PB is the existing full-raid record; other TFA chat keys carry no
+		// reliable encounter/team size, so those come from the Personal scoreboard instead.
+		String tfa = key.trim().toLowerCase(java.util.Locale.ROOT).replaceFirst("^the ", "");
+		if (tfa.startsWith("fractured archive")) return tfa.equals("fractured archive");
 		return !looksLikeRaidVariant(key);
 	}
 

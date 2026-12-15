@@ -96,14 +96,18 @@ public class TfaScoreboardTest
 		assertTrue(TfaScoreboard.parse(cells).isEmpty());
 	}
 
-	@Test public void newKeysAreStrictAndRawChatPbIsBlocked()
+	@Test public void newKeysAreStrictAndOnlyTheBareChatPbSyncs()
 	{
 		assertTrue(TrackedBosses.isTracked("Fractured Archive"));
 		assertTrue(TrackedBosses.isTracked("Fractured Archive - Fastest Overall (1 player)"));
 		assertFalse(TrackedBosses.isTracked("Fractured Archive - Fastest Overall (9 player)"));
 		assertFalse(TrackedBosses.isTracked("Fractured Archive - Global - Fastest Overall (1 player)"));
 		assertFalse(TrackedBosses.isTracked("Fractured Archive - Practice - Fastest Overall (1 player)"));
-		assertFalse(PbTrackerPlugin.shouldSyncRawPersonalBest("fractured archive"));
+		// The bare chat PB is the existing full-raid record (PR #81); keep it syncing.
+		assertTrue(PbTrackerPlugin.shouldSyncRawPersonalBest("fractured archive"));
+		assertTrue(PbTrackerPlugin.shouldSyncRawPersonalBest("The Fractured Archive"));
+		assertFalse(PbTrackerPlugin.shouldSyncRawPersonalBest("fractured archive ocellus"));
+		assertFalse(PbTrackerPlugin.shouldSyncRawPersonalBest("fractured archive 3 players"));
 		assertEquals("fractured archive", PbTrackerPlugin.resolveBossAlias("tfa"));
 	}
 
