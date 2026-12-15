@@ -139,7 +139,15 @@ public class PbTrackerPlugin extends Plugin
 		"delve level:\\s*(?<level>\\d+\\+?)(?:\\s*\\(\\d+\\))?\\s*duration:\\s*[0-9:.]+\\.?\\s*personal best:\\s*(?<time>[0-9:.]+)",
 		Pattern.CASE_INSENSITIVE
 	);
-	private static final Pattern DELVE_TIME_PATTERN = Pattern.compile("^(\\d+):([0-5]?\\d(?:\\.\\d+)?)$");
+	// Loose mirror of RuneLite Chat Commands' NEW_PB_PATTERN/KILL_DURATION_PATTERN,
+	// which match anywhere in a line, phase lines included. "pb" is the
+	// existing PB on a non-PB line; otherwise "shown" is the new PB.
+	private static final Pattern CHAT_PB_PATTERN = Pattern.compile(
+		"(?:duration:|subdued in|completion time:)\\s*(?<shown>[0-9:.]+?)\\.?\\s*(?:\\(new personal best\\)|personal best:\\s*(?<pb>[0-9:.]+))",
+		Pattern.CASE_INSENSITIVE
+	);
+	private static final int PAIRED_TICK_WINDOW = 5;
+	private static final Pattern DELVE_TIME_PATTERN =Pattern.compile("^(\\d+):([0-5]?\\d(?:\\.\\d+)?)$");
 
 	// Matches the Journalscroll TITLE widget's text (distinct from the
 	// TEXTLAYER widget the Counters records themselves live in). Confirmed
@@ -812,6 +820,12 @@ public class PbTrackerPlugin extends Plugin
 				setStatus("Skipped a " + titleCase(boss) + " PB that matches a Doom delve time (a RuneLite chat-tracking mix-up).");
 				return;
 			}
+			if (delveChatCapture.isUnpairedPbLeak(client.getAccountHash(), seconds, client.getTickCount()))
+			{
+				log.debug("Skipping {} PB {}s: matches a mid-fight chat time, not a kill", boss, seconds);
+				setStatus("Skipped a " + titleCase(boss) + " PB that matches a mid-fight phase time (a RuneLite chat-tracking mix-up).");
+				return;
+			}
 			Map<String, Double> single = new HashMap<>();
 			single.put(canonicalBossKey(boss), seconds);
 			syncPbs(single);
@@ -1296,6 +1310,7 @@ public class PbTrackerPlugin extends Plugin
 	public void onChatMessage(ChatMessage event)
 	{
 		delveChatCapture.noteDelveTime(event.getType(), event.getMessage(), client.getAccountHash());
+		delveChatCapture.noteChatPbTime(event.getType(), event.getMessage(), client.getAccountHash(), client.getTickCount());
 		Map<String, Double> pb = delveChatCapture.pbToSync(
 			config.autoSync(), event.getType(), event.getMessage(), client.getAccountHash());
 		if (pb != null)
@@ -1315,7 +1330,53 @@ public class PbTrackerPlugin extends Plugin
 		private final Map<String, Double> sent = new HashMap<>();
 		// account hash -> every delve PB time chat reported this session, in
 		// any precision (RuneLite leaks whole-second ones too).
+		// Also holds any time isUnpairedPbLeak flagged, so bulk syncs skip it too.
 		private final Map<Long, Set<Double>> delveTimesSeen = new HashMap<>();
+		// account hash -> time from any game "duration ... personal best" line -> last tick it appeared.
+		private final Map<Long, Map<Double, Integer>> chatPbTicks = new HashMap<>();
+
+		/** Remembers when a game line reported a PB-shaped time, for isUnpairedPbLeak. */
+		synchronized void noteChatPbTime(ChatMessageType type, String message, long accountHash, int tick)
+		{
+			if (message == null || (type != ChatMessageType.GAMEMESSAGE && type != ChatMessageType.SPAM))
+			{
+				return;
+			}
+			Matcher matcher = CHAT_PB_PATTERN.matcher(Text.removeTags(message));
+			if (!matcher.find())
+			{
+				return;
+			}
+			String time = matcher.group("pb") != null ? matcher.group("pb") : matcher.group("shown");
+			Double seconds = parseChatTime(time.replaceAll("\\.+$", ""));
+			if (seconds != null)
+			{
+				chatPbTicks.computeIfAbsent(accountHash, k -> new HashMap<>()).put(seconds, tick);
+			}
+		}
+
+		/**
+		 * True when a RuneLite PB equals a chat PB time last seen several ticks
+		 * before the PB was saved. RuneLite's Chat Commands matches "duration:
+		 * ... (new personal best)" anywhere in a line, so a mid-fight phase
+		 * line (Yama phase 1, Phosani's first shield) is held unpaired and saved
+		 * as the boss PB when the kill-count line arrives at the end. A real PB
+		 * line arrives in the same tick as the save.
+		 * shortcut: assumes a real PB line and its kill-count line land within
+		 * PAIRED_TICK_WINDOW ticks; widen it if a boss turns out to space them.
+		 */
+		synchronized boolean isUnpairedPbLeak(long accountHash, double seconds, int tick)
+		{
+			for (Map.Entry<Double, Integer> seen : chatPbTicks.getOrDefault(accountHash, Map.of()).entrySet())
+			{
+				if (Math.abs(seen.getKey() - seconds) < 0.005 && tick - seen.getValue() > PAIRED_TICK_WINDOW)
+				{
+					delveTimesSeen.computeIfAbsent(accountHash, k -> new HashSet<>()).add(seconds);
+					return true;
+				}
+			}
+			return false;
+		}
 
 		/** Remembers the PB time a game delve line reports, for isLikelyDelveLeak. */
 		synchronized void noteDelveTime(ChatMessageType type, String message, long accountHash)
@@ -1447,6 +1508,29 @@ public class PbTrackerPlugin extends Plugin
 	static String delveBossKey(String level)
 	{
 		return "Doom of Mokhaiotl - Delve " + level;
+	}
+
+	/** "1:02:03.6" -> 3723.6, "0:28.80" -> 28.8. Null if unparseable. */
+	static Double parseChatTime(String text)
+	{
+		String[] parts = text.trim().split(":");
+		if (parts.length < 2 || parts.length > 3)
+		{
+			return null;
+		}
+		try
+		{
+			double seconds = 0;
+			for (String part : parts)
+			{
+				seconds = seconds * 60 + Double.parseDouble(part);
+			}
+			return seconds;
+		}
+		catch (NumberFormatException ex)
+		{
+			return null;
+		}
 	}
 
 	/** "2:40.80" -> 160.80, "0:57.60" -> 57.60, "1:50" -> 110.0. Null if unparseable. */
@@ -2039,6 +2123,13 @@ public class PbTrackerPlugin extends Plugin
 
 	private void syncPbs(Map<String, Double> pbs, String statusNote, boolean force, String startedStatus)
 	{
+		Map<String, Double> reasonable = new HashMap<>(pbs);
+		reasonable.entrySet().removeIf(e -> !TrackedBosses.isReasonableTime(e.getKey(), e.getValue()));
+		if (reasonable.size() < pbs.size())
+		{
+			log.debug("Skipping impossible PB time(s): {}", pbs);
+		}
+		pbs = reasonable;
 		if (pbs.isEmpty() || client.getLocalPlayer() == null || client.getLocalPlayer().getName() == null)
 		{
 			return;

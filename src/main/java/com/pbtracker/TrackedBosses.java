@@ -1,6 +1,7 @@
 package com.pbtracker;
 
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
@@ -25,8 +26,37 @@ final class TrackedBosses
 		"zulrah", "tombs of amascut"
 	);
 
+	// Mirror of the backend's MIN_REASONABLE_SECONDS_BY_BOSS (backend-hono
+	// src/lib/trackedBosses.ts): times below these cannot be a real full kill.
+	// The backend rejects them anyway; skipping them here keeps impossible
+	// times off the wire. Keep the two lists in step.
+	private static final Map<String, Double> MIN_REASONABLE_SECONDS = Map.of(
+		"inferno", 60.0,
+		"theatre of blood", 300.0,
+		"yama", 110.0,
+		"phosani's nightmare", 180.0,
+		"maggot king", 45.0,
+		"araxxor", 36.0,
+		"vardorvis (awakened)", 88.0,
+		"whisperer", 71.0,
+		"whisperer (awakened)", 306.0,
+		"duke sucellus (awakened)", 112.0
+	);
+
 	private TrackedBosses()
 	{
+	}
+
+	/** False when the time is under the boss's known floor (see MIN_REASONABLE_SECONDS). */
+	static boolean isReasonableTime(String boss, double seconds)
+	{
+		String normalized = boss.trim().toLowerCase();
+		if (normalized.startsWith("the "))
+		{
+			normalized = normalized.substring(4);
+		}
+		Double minimum = MIN_REASONABLE_SECONDS.get(normalized);
+		return minimum == null || seconds >= minimum;
 	}
 
 	static boolean isTracked(String boss)
