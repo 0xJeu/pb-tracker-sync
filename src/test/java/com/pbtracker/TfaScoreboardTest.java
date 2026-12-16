@@ -17,6 +17,9 @@ public class TfaScoreboardTest
 		TfaScoreboard.Scan scan = TfaScoreboard.scan(cells);
 		assertEquals(Map.of(1, 0.0), scan.rows.get("Dreadnoth the Jellied"));
 		assertTrue(scan.pbs.isEmpty());
+		// Rounded times are never PBs, but are kept for the tfa_rounded diagnostic.
+		assertEquals(Map.of("Fractured Archive - Dreadnoth the Jellied - Fastest Overall (8 players)", 1100.0), scan.rounded);
+		assertEquals(scan.rounded, TfaScoreboard.scanTables(subtree(cells)).rounded);
 		assertTrue(TfaScoreboard.parse(cells).isEmpty());
 		assertEquals(scan.rows, TfaScoreboard.scanTables(subtree(cells)).rows);
 		assertTrue(TfaScoreboard.scanTables(widget(null, new Rectangle(),

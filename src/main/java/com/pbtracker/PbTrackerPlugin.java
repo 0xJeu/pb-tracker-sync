@@ -1918,12 +1918,14 @@ public class PbTrackerPlugin extends Plugin
 		if (scope == null) return;
 		TfaScoreboard.Scan scan = TfaScoreboard.scanTables(table);
 		if (!tfaStableReader.stable(scan)) return;
+		boolean diagnostics = queueTfaDiagnostics(table, scan);
 		tfaProgress.observe(scope, scan.rows);
 		updateTfaProgress(scope);
 		Map<String, Double> pbs = scan.pbs;
 		if (Boolean.getBoolean("pbtracker.localTest") && !pbs.isEmpty()) log.debug("TFA Personal records parsed: {}", pbs);
 		if (pbs.isEmpty())
 		{
+			if (diagnostics) sendSkippedOnlyNow();
 			if (tfaProgress.snapshot(scope).noRecords()) noteEmptyChecklistSource(SyncChecklist.Source.TFA);
 			return;
 		}
@@ -1941,6 +1943,42 @@ public class PbTrackerPlugin extends Plugin
 			best.put(entry.getKey(), seconds);
 		}
 		syncCapturedSource(SyncChecklist.Source.TFA, best);
+	}
+
+	/**
+	 * Production is the TFA test bed: report scoreboard reads we refused, so a
+	 * layout or precision problem shows up in the admin "Rejected PBs" tab.
+	 * Rides the skipped-PB channel (deduped per session, sent with the next sync).
+	 */
+	private boolean queueTfaDiagnostics(Widget table, TfaScoreboard.Scan scan)
+	{
+		boolean queued = false;
+		for (Map.Entry<String, Double> entry : scan.rounded.entrySet())
+		{
+			if (entry.getValue() <= 0) continue;
+			skippedPbs.add(entry.getKey(), entry.getValue(), "tfa_rounded");
+			queued = true;
+		}
+		if (scan.rows.isEmpty())
+		{
+			int cells = TfaScoreboard.cells(table).size();
+			// shortcut: the table needs a positive time, so the visible cell count stands in for it and
+			// tells layouts apart; add a real diagnostics field if this channel gets used a lot.
+			if (cells > 0)
+			{
+				log.warn("TFA scoreboard open but nothing readable ({} cells); reporting tfa_layout", cells);
+				skippedPbs.add("fractured archive", cells, "tfa_layout");
+				queued = true;
+			}
+		}
+		return queued;
+	}
+
+	private void sendSkippedOnlyNow()
+	{
+		if (client.getLocalPlayer() == null || client.getLocalPlayer().getName() == null) return;
+		String hash = accountHash != null ? accountHash : String.valueOf(client.getAccountHash());
+		sendSkippedOnly(hash, Text.sanitize(client.getLocalPlayer().getName()));
 	}
 
 	private String visibleWidgetText(int component)
