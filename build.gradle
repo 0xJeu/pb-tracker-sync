@@ -44,28 +44,6 @@ tasks.register('run', JavaExec) {
     args "--developer-mode", "--debug"
 }
 
-// Safe local TFA testing: never send test-client requests to production.
-tasks.register('runLocal', JavaExec) {
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = pluginMainClass
-    systemProperty 'pbtracker.localTest', 'true'
-    jvmArgs "-ea", "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED"
-    args "--developer-mode", "--debug"
-}
-
-// Fresh-source walkthrough: cached login/chat uploads are intentionally off.
-// This property has no effect unless localTest also forces localhost requests.
-tasks.register('runWalkthrough', JavaExec) {
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = pluginMainClass
-    systemProperty 'pbtracker.localTest', 'true'
-    systemProperty 'pbtracker.checklistWalkthrough', 'true'
-    systemProperty 'pbtracker.checklistSession', Long.toString(System.currentTimeMillis())
-    systemProperty 'pbtracker.resetGuidePositions', providers.gradleProperty('resetGuidePositions').getOrElse('false')
-    jvmArgs "-ea", "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED"
-    args "--developer-mode", "--debug"
-}
-
 tasks.register('previewChecklist', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.pbtracker.SyncChecklistPreview'
