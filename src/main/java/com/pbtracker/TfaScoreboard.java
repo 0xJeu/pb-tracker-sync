@@ -162,7 +162,13 @@ final class TfaScoreboard
 	static String key(String section, int size)
 	{
 		return BASE + (section.equals("Overall") ? "" : " - " + section)
-			+ " - Fastest Overall (" + size + " player)";
+			+ " - Fastest Overall (" + sizeLabel(size) + ")";
+	}
+
+	/** Team-size suffix shared with the website's allowlist: "solo", then "N players" (same as CoX/Nightmare). */
+	static String sizeLabel(int size)
+	{
+		return size == 1 ? "solo" : size + " players";
 	}
 
 	static Scan scan(List<Cell> cells)
@@ -237,9 +243,7 @@ final class TfaScoreboard
 			double seconds = (time.group(1) == null ? 0 : Integer.parseInt(time.group(1)) * 3600.0)
 				+ minutes * 60.0 + Double.parseDouble(time.group(3) + "." + time.group(4));
 			if (seconds <= 0 || !Double.isFinite(seconds)) continue;
-			String key = BASE + (section.equals("Overall") ? "" : " - " + section)
-				+ " - Fastest Overall (" + size.group(1) + " player)";
-			result.put(key, seconds);
+			result.put(key(section, team), seconds);
 			observation.rows.computeIfAbsent(section, ignored -> new LinkedHashMap<>()).put(team, seconds);
 		}
 		return observation;

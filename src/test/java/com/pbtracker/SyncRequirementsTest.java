@@ -59,8 +59,10 @@ public class SyncRequirementsTest
 		quests.put(Quest.WHILE_GUTHIX_SLEEPS, QuestState.FINISHED);
 		quests.put(Quest.DESERT_TREASURE_II__THE_FALLEN_EMPIRE, QuestState.IN_PROGRESS);
 		Map<SyncChecklist.Source, SyncRequirements.Status> result = SyncRequirements.evaluate(99, quests, false);
-		assertEquals(SyncRequirements.Access.LOCKED, result.get(SyncChecklist.Source.TOA).access);
-		assertEquals(SyncRequirements.Access.AVAILABLE, result.get(SyncChecklist.Source.TOB).access); // Direct scoreboard needs no owned log.
+		// ToB/ToA personal records come from the Adventure Log (no direct board reader).
+		assertEquals(SyncRequirements.Access.UNKNOWN, result.get(SyncChecklist.Source.TOA).access);
+		assertEquals(SyncRequirements.Access.UNKNOWN, result.get(SyncChecklist.Source.TOB).access);
+		assertEquals(SyncRequirements.Access.LOCKED, SyncRequirements.evaluate(70, quests, false).get(SyncChecklist.Source.TOB).access);
 		assertEquals(SyncRequirements.Access.LOCKED, result.get(SyncChecklist.Source.DOOM).access);
 		assertEquals(SyncRequirements.Access.AVAILABLE, result.get(SyncChecklist.Source.TFA).access);
 		assertEquals(SyncRequirements.Access.UNKNOWN, result.get(SyncChecklist.Source.DUKE).access);

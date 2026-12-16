@@ -56,7 +56,7 @@ public class TfaScoreboardTest
 		net.runelite.api.widgets.Widget root = widget(null, new Rectangle(), overall, subtree(encounter));
 		assertEquals(4, TfaScoreboard.parseTables(root).size());
 		assertTrue(TfaScoreboard.parseTables(root).containsKey(
-			"Fractured Archive - Dreadnoth the Jellied - Fastest Overall (1 player)"));
+			"Fractured Archive - Dreadnoth the Jellied - Fastest Overall (solo)"));
 		assertEquals(2, TfaScoreboard.parseTables(overall).size());
 		assertTrue(TfaScoreboard.parseTables(widget(null, new Rectangle(), overall,
 			subtree(table("Overall")))).isEmpty());
@@ -102,14 +102,14 @@ public class TfaScoreboardTest
 	{
 		Map<String, Double> result = TfaScoreboard.parse(table("Overall"));
 		assertEquals(2, result.size());
-		assertEquals(1674.6, result.get("Fractured Archive - Fastest Overall (1 player)"), .0001);
-		assertEquals(1100.4, result.get("Fractured Archive - Fastest Overall (8 player)"), .0001);
+		assertEquals(1674.6, result.get("Fractured Archive - Fastest Overall (solo)"), .0001);
+		assertEquals(1100.4, result.get("Fractured Archive - Fastest Overall (8 players)"), .0001);
 	}
 
 	@Test public void encounterLabelsNeverBecomeStandaloneBosses()
 	{
 		Map<String, Double> result = TfaScoreboard.parse(table("Ocellus"));
-		assertTrue(result.containsKey("Fractured Archive - Ocellus - Fastest Overall (1 player)"));
+		assertTrue(result.containsKey("Fractured Archive - Ocellus - Fastest Overall (solo)"));
 		result.keySet().forEach(key -> assertTrue(TrackedBosses.isTracked(key)));
 	}
 
@@ -173,10 +173,12 @@ public class TfaScoreboardTest
 	@Test public void newKeysAreStrictAndOnlyTheBareChatPbSyncs()
 	{
 		assertTrue(TrackedBosses.isTracked("Fractured Archive"));
-		assertTrue(TrackedBosses.isTracked("Fractured Archive - Fastest Overall (1 player)"));
-		assertFalse(TrackedBosses.isTracked("Fractured Archive - Fastest Overall (9 player)"));
-		assertFalse(TrackedBosses.isTracked("Fractured Archive - Global - Fastest Overall (1 player)"));
-		assertFalse(TrackedBosses.isTracked("Fractured Archive - Practice - Fastest Overall (1 player)"));
+		assertTrue(TrackedBosses.isTracked("Fractured Archive - Fastest Overall (solo)"));
+		assertFalse(TrackedBosses.isTracked("Fractured Archive - Fastest Overall (9 players)"));
+		assertFalse(TrackedBosses.isTracked("Fractured Archive - Fastest Overall (1 player)"));
+		assertFalse(TrackedBosses.isTracked("Fractured Archive - Fastest Overall (3 player)"));
+		assertFalse(TrackedBosses.isTracked("Fractured Archive - Global - Fastest Overall (solo)"));
+		assertFalse(TrackedBosses.isTracked("Fractured Archive - Practice - Fastest Overall (solo)"));
 		// The bare chat PB is the existing full-raid record (PR #81); keep it syncing.
 		assertTrue(PbTrackerPlugin.shouldSyncRawPersonalBest("fractured archive"));
 		assertTrue(PbTrackerPlugin.shouldSyncRawPersonalBest("The Fractured Archive"));
@@ -188,10 +190,10 @@ public class TfaScoreboardTest
 	@Test public void chatLookupSoloAndNumericSizeNeverSubstituteAnEncounter()
 	{
 		SyncClient.PbEntryDto overall = new SyncClient.PbEntryDto();
-		overall.boss = "fractured archive - fastest overall (1 player)";
+		overall.boss = "fractured archive - fastest overall (solo)";
 		overall.timeSeconds = 1674.6;
 		SyncClient.PbEntryDto encounter = new SyncClient.PbEntryDto();
-		encounter.boss = "fractured archive - ocellus - fastest overall (1 player)";
+		encounter.boss = "fractured archive - ocellus - fastest overall (solo)";
 		encounter.timeSeconds = 100.2;
 		assertSame(overall, PbTrackerPlugin.findPbrMatch(List.of(encounter, overall), "fractured archive", "solo", null));
 		assertSame(overall, PbTrackerPlugin.findPbrMatch(List.of(encounter, overall), "fractured archive", "1", null));
@@ -200,13 +202,13 @@ public class TfaScoreboardTest
 
 	@Test public void raidGroupingHasOneBaseWithEncounterChoices()
 	{
-		List<String> keys = List.of("Fractured Archive - Fastest Overall (1 player)",
-			"Fractured Archive - Ocellus - Fastest Overall (8 player)");
+		List<String> keys = List.of("Fractured Archive - Fastest Overall (solo)",
+			"Fractured Archive - Ocellus - Fastest Overall (8 players)");
 		assertEquals(BossGroups.Category.RAIDS, BossGroups.categorize(keys.get(0)));
 		assertEquals(1, BossGroups.getRaidBases(keys).size());
 		assertEquals(2, BossGroups.getRaidModes(keys, "fractured archive").size());
 		assertEquals("Overall", BossGroups.getRaidModes(keys, "fractured archive").get(0).modeLabel);
-		assertFalse(BossGroups.isGroupedVariant("Fractured Archive - Global - Fastest Overall (1 player)"));
+		assertFalse(BossGroups.isGroupedVariant("Fractured Archive - Global - Fastest Overall (solo)"));
 		assertEquals(Integer.valueOf(8360), BossIcons.spriteIdFor(keys.get(0)));
 	}
 
@@ -214,9 +216,9 @@ public class TfaScoreboardTest
 	{
 		assertEquals("Fractured Archive", PbTrackerPlugin.buildKey("The Fractured Archive", "run"));
 		assertEquals("Fractured Archive", PbTrackerPlugin.buildKey("The Fractured Archive", "kill"));
-		assertEquals("Fractured Archive - Fastest Overall (3 player)",
+		assertEquals("Fractured Archive - Fastest Overall (3 players)",
 			PbTrackerPlugin.buildKey("The Fractured Archive", "Overall time - (Team size: 3 player)"));
-		assertEquals("Fractured Archive - Ocellus - Fastest Overall (8 player)",
+		assertEquals("Fractured Archive - Ocellus - Fastest Overall (8 players)",
 			PbTrackerPlugin.buildKey("The Fractured Archive - Ocellus", "Overall time - (Team size: 8 player)"));
 	}
 }

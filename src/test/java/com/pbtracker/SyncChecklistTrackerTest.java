@@ -151,7 +151,7 @@ public class SyncChecklistTrackerTest
 		Map<String, Double> pbs = Map.of("Chambers of Xeric", 1d,
 			"Theatre of Blood - Fastest Overall (3 player)", 2d,
 			"Tombs of Amascut - Fastest Overall (1 player)", 3d,
-			"Fractured Archive - Fastest Overall (1 player)", 4d);
+			"Fractured Archive - Fastest Overall (solo)", 4d);
 		Map<Source, Map<String, Double>> rows = SyncChecklistTracker.sourcesFor(Source.ADVENTURE_LOG, pbs);
 		assertFalse(rows.containsKey(Source.COX));
 		assertTrue(rows.containsKey(Source.TOB));
