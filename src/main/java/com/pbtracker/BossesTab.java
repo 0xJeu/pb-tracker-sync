@@ -70,6 +70,10 @@ class BossesTab extends JPanel
 	private String pendingHighlight;
 	private long leaderboardRequestGeneration;
 	private String selectedBossIconKey;
+	private PickerEntry activeRaid;
+	private String activeMode;
+	private String activeVariant;
+	private boolean refreshingChoices;
 
 	private static final class PickerEntry
 	{
@@ -328,7 +332,19 @@ class BossesTab extends JPanel
 	void setBosses(List<String> bosses)
 	{
 		this.allBosses = bosses;
-		applyFilter("");
+		applyFilter(currentFilterText());
+		if (activeRaid != null)
+		{
+			refreshingChoices = true;
+			try
+			{
+				onPickerSelection(activeRaid);
+			}
+			finally
+			{
+				refreshingChoices = false;
+			}
+		}
 	}
 
 	private void applyFilter(String filterText)
@@ -374,6 +390,12 @@ class BossesTab extends JPanel
 
 	private void onPickerSelection(PickerEntry entry)
 	{
+		if (!refreshingChoices)
+		{
+			activeMode = null;
+			activeVariant = null;
+		}
+		activeRaid = entry.isRaidBase ? entry : null;
 		drillDownPanel.removeAll();
 		showSelectedBossBar(entry.label, entry.key);
 
@@ -397,8 +419,13 @@ class BossesTab extends JPanel
 		sizeRow.setBackground(PbTrackerTheme.BG);
 
 		List<JLabel> modeLabels = new ArrayList<>();
+		boolean encounterPicker = entry.key.equalsIgnoreCase("fractured archive");
 		for (BossGroups.RaidMode mode : modes)
 		{
+			if (encounterPicker)
+			{
+				continue;
+			}
 			JLabel modeLabel = clickableLabel(mode.modeLabel, () ->
 			{
 				setActiveLabel(modeLabels, modeLabels.get(modes.indexOf(mode)));
@@ -414,8 +441,37 @@ class BossesTab extends JPanel
 		drillDownPanel.repaint();
 
 		// Auto-select the first mode so a leaderboard shows immediately.
-		setActiveLabel(modeLabels, modeLabels.get(0));
-		selectMode(modes.get(0), entry.label, sizeRow);
+		int selectedMode = 0;
+		for (int i = 0; i < modes.size(); i++)
+		{
+			if (modes.get(i).modeLabel.equals(activeMode))
+			{
+				selectedMode = i;
+			}
+		}
+		if (encounterPicker)
+		{
+			modeRow.setLayout(new BorderLayout());
+			JComboBox<String> encounters = new JComboBox<>(modes.stream()
+				.map(mode -> mode.modeLabel).toArray(String[]::new));
+			encounters.setMaximumRowCount(9);
+			encounters.setSelectedIndex(selectedMode);
+			encounters.setPreferredSize(new Dimension(0, 32));
+			encounters.setMinimumSize(new Dimension(0, 32));
+			encounters.setBackground(PbTrackerTheme.PANEL);
+			encounters.setForeground(PbTrackerTheme.TEXT);
+			encounters.setFont(FontManager.getRunescapeFont());
+			encounters.setToolTipText("Encounter");
+			encounters.getAccessibleContext().setAccessibleName("Encounter");
+			encounters.addActionListener(e ->
+				selectMode(modes.get(encounters.getSelectedIndex()), entry.label, sizeRow));
+			modeRow.add(encounters, BorderLayout.CENTER);
+		}
+		else
+		{
+			setActiveLabel(modeLabels, modeLabels.get(selectedMode));
+		}
+		selectMode(modes.get(selectedMode), entry.label, sizeRow);
 	}
 
 	/**
@@ -427,6 +483,7 @@ class BossesTab extends JPanel
 	 */
 	private void selectMode(BossGroups.RaidMode mode, String raidLabel, JPanel sizeRow)
 	{
+		activeMode = mode.modeLabel;
 		sizeRow.removeAll();
 		sizeRow.setLayout(new BorderLayout());
 
@@ -460,11 +517,22 @@ class BossesTab extends JPanel
 				return label;
 			}
 		});
+		if (refreshingChoices)
+		{
+			for (BossGroups.KeyLabel variant : mode.variants)
+			{
+				if (variant.key.equals(activeVariant))
+				{
+					sizeCombo.setSelectedItem(variant);
+				}
+			}
+		}
 		sizeCombo.addActionListener(e ->
 		{
 			BossGroups.KeyLabel selected = (BossGroups.KeyLabel) sizeCombo.getSelectedItem();
 			if (selected != null)
 			{
+				activeVariant = selected.key;
 				loadLeaderboard(selected.key, raidLabel + " - " + mode.modeLabel + " - " + selected.label);
 			}
 		});
@@ -475,8 +543,13 @@ class BossesTab extends JPanel
 		// The combo box already defaults to index 0, but Swing only fires
 		// the ActionListener on an actual change - load the first size's
 		// leaderboard directly so one shows immediately, same as before.
-		BossGroups.KeyLabel first = mode.variants.get(0);
-		loadLeaderboard(first.key, raidLabel + " - " + mode.modeLabel + " - " + first.label);
+		BossGroups.KeyLabel first = (BossGroups.KeyLabel) sizeCombo.getSelectedItem();
+		boolean unchanged = first.key.equals(activeVariant);
+		activeVariant = first.key;
+		if (!refreshingChoices || !unchanged)
+		{
+			loadLeaderboard(first.key, raidLabel + " - " + mode.modeLabel + " - " + first.label);
+		}
 	}
 
 	/** Marks one label in the row as the active selection (gold border/text), clearing the others. */
@@ -679,6 +752,7 @@ class BossesTab extends JPanel
 	/** Called from the "jump to leaderboard, scrolled to this player" flow (rank click on a PB row). */
 	void showBossHighlighted(String bossKey, String highlightPlayerName)
 	{
+		activeRaid = null;
 		log.debug("Opening highlighted leaderboard: boss={}, player={}", bossKey, highlightPlayerName);
 		pendingHighlight = highlightPlayerName;
 		showSelectedBossBar(PbTrackerPlugin.titleCase(bossKey), bossKey);

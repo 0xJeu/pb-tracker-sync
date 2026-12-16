@@ -31,6 +31,14 @@ class SyncClient
 	private final Gson gson;
 	private final PbTrackerConfig config;
 
+	String apiBaseUrl()
+	{
+		// Developer harness only: force every request to the local preview,
+		// regardless of the user's saved production URL.
+		if (Boolean.getBoolean("pbtracker.localTest")) return "http://localhost:3001";
+		return config.apiBaseUrl() == null ? "" : config.apiBaseUrl().replaceAll("/+$", "");
+	}
+
 	@Inject
 	SyncClient(OkHttpClient httpClient, Gson gson, PbTrackerConfig config)
 	{
@@ -48,6 +56,17 @@ class SyncClient
 	void sync(String accountHash, String displayName, Map<String, Double> pbs, List<SkippedPb> skipped,
 		String installSecret, Callback callback)
 	{
+		syncAt(apiBaseUrl(), accountHash, displayName, pbs, skipped, installSecret, callback);
+	}
+
+	void syncAt(String capturedApiBase, String accountHash, String displayName, Map<String, Double> pbs, String installSecret, Callback callback)
+	{
+		syncAt(capturedApiBase, accountHash, displayName, pbs, List.of(), installSecret, callback);
+	}
+
+	void syncAt(String capturedApiBase, String accountHash, String displayName, Map<String, Double> pbs,
+		List<SkippedPb> skipped, String installSecret, Callback callback)
+	{
 		if (pbs.isEmpty() && skipped.isEmpty())
 		{
 			return;
@@ -57,7 +76,7 @@ class SyncClient
 			skipped.isEmpty() ? null : skipped);
 		String json = gson.toJson(payload);
 
-		String base = config.apiBaseUrl() == null ? "" : config.apiBaseUrl().replaceAll("/+$", "");
+		String base = capturedApiBase;
 		String url = base + "/api/sync";
 
 		Request request = new Request.Builder()
@@ -127,10 +146,25 @@ class SyncClient
 	 */
 	PlayerLookupResult lookupPlayer(String displayName)
 	{
-		String base = config.apiBaseUrl() == null ? "" : config.apiBaseUrl().replaceAll("/+$", "");
+		String base = apiBaseUrl();
 		String encodedName = URLEncoder.encode(displayName, StandardCharsets.UTF_8).replace("+", "%20");
 		String url = base + "/api/players/" + encodedName;
+		return lookupPlayerUrl(url);
+	}
 
+	PlayerLookupResult lookupPlayerById(int id)
+	{
+		return lookupPlayerById(id, apiBaseUrl());
+	}
+
+	PlayerLookupResult lookupPlayerById(int id, String capturedApiBase)
+	{
+		if (id <= 0) return PlayerLookupResult.error();
+		return lookupPlayerUrl(capturedApiBase + "/api/players/by-id/" + id);
+	}
+
+	private PlayerLookupResult lookupPlayerUrl(String url)
+	{
 		Request request = new Request.Builder().url(url).get().build();
 
 		try (Response response = httpClient.newCall(request).execute())
@@ -178,7 +212,7 @@ class SyncClient
 	/** Blocking GET of every tracked boss key - for the side panel's boss picker. Returns an empty list on any failure. */
 	List<String> getBosses()
 	{
-		String base = config.apiBaseUrl() == null ? "" : config.apiBaseUrl().replaceAll("/+$", "");
+		String base = apiBaseUrl();
 		Request request = new Request.Builder().url(base + "/api/bosses").get().build();
 
 		try (Response response = httpClient.newCall(request).execute())
@@ -211,7 +245,7 @@ class SyncClient
 	/** Blocking GET of a boss's leaderboard - for the side panel's Bosses tab. Returns null on failure. */
 	List<LeaderboardRow> getLeaderboard(String boss, int limit, String highlight)
 	{
-		String base = config.apiBaseUrl() == null ? "" : config.apiBaseUrl().replaceAll("/+$", "");
+		String base = apiBaseUrl();
 		Request request = new Request.Builder().url(buildLeaderboardUrl(base, boss, limit, highlight)).get().build();
 
 		try (Response response = httpClient.newCall(request).execute())
@@ -261,6 +295,9 @@ class SyncClient
 
 	static class SyncResponseDto
 	{
+		Boolean ok;
+		Integer playerId;
+		Integer received;
 		Integer updated;
 		Boolean metadataChanged;
 		Boolean deduplicated;
