@@ -177,4 +177,9 @@ class PbTrackerSidePanel extends PluginPanel
 	{
 		setupTab.setPreciseTiming(enabled);
 	}
+
+	void setTfaProgress(TfaSyncProgress.Snapshot snapshot)
+	{
+		setupTab.setTfaProgress(snapshot);
+	}
 }

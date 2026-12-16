@@ -486,7 +486,12 @@ class PbListPanel extends JPanel implements Scrollable
 		{
 			for (BossGroups.PlayerRaidVariant variant : row.variants)
 			{
-				if (isHiddenByConfig(variant.kind))
+				// Encounter timers use Fastest Overall too; the raid-wide
+				// Overall/Room preference must not hide encounter records.
+				boolean tfaEncounter = variant.key.trim().toLowerCase(java.util.Locale.ROOT)
+					.startsWith("fractured archive - ")
+					&& variant.key.split(" - ").length > 2;
+				if (!tfaEncounter && isHiddenByConfig(variant.kind))
 				{
 					continue;
 				}

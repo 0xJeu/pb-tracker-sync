@@ -100,7 +100,7 @@ final class SyncRequirements
 		if (source == SyncChecklist.Source.TOA)
 			return List.of("Read the scoreboard in the Tombs lobby at Jaltevas Pyramid.", "Visit Entry, Normal and Expert tabs that contain your Personal times.", "Keep each tab open a few ticks. Use precise timing; the new direct reader still needs in-game verification.");
 		if (source == SyncChecklist.Source.TFA)
-			return List.of("Read Alliance records in the TFA lobby (Alliance Log window).", "Use the Personal column. Select Overall or an encounter, then scroll through team sizes 1-8.", "Leave each view open a few ticks. The reader is still undergoing in-game verification; ambiguous layouts are not uploaded.");
+			return List.of("Read Alliance records in the TFA lobby (Alliance Log window).", "Open Overall and each encounter tab yourself. The plugin never clicks tabs or requests game actions for you.", "Scroll to show all team sizes 1-8, including rows with no personal record. Keep each view open for a few ticks.", "Watch the on-screen guide. A section is checked only after all eight rows are read and recorded times are verified as saved. No records is shown only for eight explicit empty rows.");
 		if (source == SyncChecklist.Source.DOOM)
 			return List.of("Read the Doom scoreboard at the Ruins of Mokhaiotl.", "Leave your Personal delve times open a few ticks.");
 		return List.of("Open the scoreboard at the " + source.label + " lair.", "Check Normal and Awakened views if you have times in both.", "Leave it open a few ticks. Enable Auto-sync, or use Sync all PBs now after reading it.");

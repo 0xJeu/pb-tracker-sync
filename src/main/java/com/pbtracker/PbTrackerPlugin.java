@@ -351,6 +351,10 @@ public class PbTrackerPlugin extends Plugin
 	private volatile Boolean preciseTimingEnabled;
 	private final PreciseTimingReminder preciseTimingReminder = new PreciseTimingReminder();
 	private PreciseTimingOverlay preciseTimingOverlay;
+	private TfaSyncProgress tfaProgress = new TfaSyncProgress();
+	private volatile TfaSyncProgress.Snapshot tfaProgressSnapshot;
+	private volatile boolean tfaBoardOpen;
+	private TfaProgressOverlay tfaProgressOverlay;
 	private int checklistRequirementWarmup;
 	private final Map<RaidScoreboard.Board, RaidBoardCaptureGate> raidBoardGates = new java.util.EnumMap<>(RaidScoreboard.Board.class);
 	private final Map<RaidScoreboard.Board, Set<Integer>> emptyRaidModes = new java.util.EnumMap<>(RaidScoreboard.Board.class);
@@ -449,11 +453,20 @@ public class PbTrackerPlugin extends Plugin
 	@Override
 	protected void startUp()
 	{
+		tfaProgress = new TfaSyncProgress(new PersistedFingerprintStore.ConfigStore()
+		{
+			public String get(String key) { return configManager.getConfiguration("pbtrackerChecklist", key); }
+			public void set(String key, String value) { configManager.setConfiguration("pbtrackerChecklist", key, value); }
+			public void unset(String key) { configManager.unsetConfiguration("pbtrackerChecklist", key); }
+		});
 		preciseTimingEnabled = null;
 		preciseTimingReminder.reset();
 		preciseTimingOverlay = new PreciseTimingOverlay(() -> checklistScopeActive != null
 			&& Boolean.FALSE.equals(preciseTimingEnabled) && client.getGameState() == GameState.LOGGED_IN);
 		overlayManager.add(preciseTimingOverlay);
+		tfaProgressOverlay = new TfaProgressOverlay(() -> tfaBoardOpen && checklistScopeActive != null,
+			() -> tfaProgress.snapshot(checklistScopeActive));
+		overlayManager.add(tfaProgressOverlay);
 		checklistTracker = new SyncChecklistTracker(new PersistedFingerprintStore.ConfigStore()
 		{
 			public String get(String key) { return configManager.getConfiguration("pbtrackerChecklist", key); }
@@ -552,6 +565,9 @@ public class PbTrackerPlugin extends Plugin
 		if (checklistTracker != null) checklistTracker.invalidatePending(checklistScopeActive);
 		checklistScopeActive = null;
 		if (preciseTimingOverlay != null) overlayManager.remove(preciseTimingOverlay);
+		if (tfaProgressOverlay != null) overlayManager.remove(tfaProgressOverlay);
+		tfaBoardOpen = false;
+		tfaProgressSnapshot = null;
 		preciseTimingEnabled = null;
 		preciseTimingReminder.reset();
 		resetLoginSyncSession();
@@ -584,6 +600,8 @@ public class PbTrackerPlugin extends Plugin
 			localProfileLoadCoordinator.reset();
 			if (checklistTracker != null) checklistTracker.invalidatePending(checklistScopeActive);
 			checklistScopeActive = null;
+			tfaBoardOpen = false;
+			tfaProgressSnapshot = null;
 			preciseTimingEnabled = null;
 			preciseTimingReminder.reset();
 			if (sidePanel != null)
@@ -601,6 +619,7 @@ public class PbTrackerPlugin extends Plugin
 		String scope = checklistScope(currentAccountHash);
 		if (!scope.equals(checklistScopeActive))
 		{
+			lastTfaChecklistCapture = Map.of();
 			preciseTimingEnabled = null;
 			checklistRequirements = SyncRequirements.unknown();
 			checklistConstruction = 0;
@@ -609,6 +628,7 @@ public class PbTrackerPlugin extends Plugin
 			raidBoardGates.values().forEach(RaidBoardCaptureGate::reset);
 		}
 		checklistScopeActive = scope;
+		tfaProgressSnapshot = tfaProgress.snapshot(scope);
 		checklistRequirementWarmup = 3;
 		refreshChecklist(checklistScopeActive);
 		recoveryRetryCoordinator.activateAccount(currentAccountHash);
@@ -854,6 +874,8 @@ public class PbTrackerPlugin extends Plugin
 			if ("apiBaseUrl".equals(event.getKey()) && accountHash != null && checklistScopeActive != null)
 			{
 				checklistScopeActive = checklistScope(accountHash);
+				tfaCaptureInvalidated = true;
+				tfaProgressSnapshot = tfaProgress.snapshot(checklistScopeActive);
 				refreshChecklist(checklistScopeActive);
 			}
 			// The config panel has no notion of a "button" - toggling a
@@ -1686,6 +1708,8 @@ public class PbTrackerPlugin extends Plugin
 	@Subscribe
 	public void onGameTick(GameTick event)
 	{
+		Widget tfaTable = client.getWidget(TfaScoreboard.TABLES);
+		tfaBoardOpen = client.getGameState() == GameState.LOGGED_IN && tfaTable != null && !tfaTable.isHidden();
 		if (tfaCaptureInvalidated)
 		{
 			tfaCaptureInvalidated = false;
@@ -1891,9 +1915,21 @@ public class PbTrackerPlugin extends Plugin
 			lastTfaChecklistCapture = Map.of();
 			return;
 		}
-		Map<String, Double> pbs = TfaScoreboard.parseTables(table);
+		// Never interpret temporary loading placeholders as an empty encounter.
+		Widget spinner = client.getWidget((TfaScoreboard.GROUP << 16) | 33);
+		if (spinner != null && !spinner.isHidden()) return;
+		String scope = checklistScopeActive;
+		if (scope == null) return;
+		TfaScoreboard.Scan scan = TfaScoreboard.scanTables(table);
+		tfaProgress.observe(scope, scan.rows);
+		updateTfaProgress(scope);
+		Map<String, Double> pbs = scan.pbs;
 		if (Boolean.getBoolean("pbtracker.localTest") && !pbs.isEmpty()) log.debug("TFA Personal records parsed: {}", pbs);
-		if (pbs.isEmpty()) return;
+		if (pbs.isEmpty())
+		{
+			if (tfaProgress.snapshot(scope).noRecords()) noteEmptyChecklistSource(SyncChecklist.Source.TFA);
+			return;
+		}
 		if (pbs.equals(lastTfaChecklistCapture)) return;
 		lastTfaChecklistCapture = new LinkedHashMap<>(pbs);
 		Map<String, Double> best = new LinkedHashMap<>();
@@ -2450,11 +2486,30 @@ public class PbTrackerPlugin extends Plugin
 			{
 				sidePanel.setRequirements(checklistRequirements, checklistConstruction, checklistAccountReady);
 				sidePanel.setPreciseTiming(preciseTimingEnabled);
+				sidePanel.setTfaProgress(tfaProgress.snapshot(scope));
 				// Read the newest state on the EDT so an older queued update
 				// cannot replace a newer green confirmation with stale pending UI.
 				sidePanel.setSyncChecklist(checklistTracker.entries(scope), true);
 			}
 		});
+	}
+
+	private void updateTfaProgress(String scope)
+	{
+		if (!scope.equals(checklistScopeActive)) return;
+		TfaSyncProgress.Snapshot next = tfaProgress.snapshot(scope);
+		TfaSyncProgress.Snapshot old = tfaProgressSnapshot;
+		boolean changed = old == null;
+		if (old != null) for (int index = 0; index < next.sections.size(); index++)
+		{
+			TfaSyncProgress.Section a = old.sections.get(index), b = next.sections.get(index);
+			if (a.readSizes != b.readSizes || a.verifiedSizes != b.verifiedSizes || a.noRecords() != b.noRecords()) changed = true;
+		}
+		if (changed)
+		{
+			tfaProgressSnapshot = next;
+			refreshChecklist(scope);
+		}
 	}
 
 	private void checkPreciseTiming()
@@ -2537,7 +2592,18 @@ public class PbTrackerPlugin extends Plugin
 				captures.remove(raid);
 			}
 		}
+		Map<String, Double> priorTfa = source == SyncChecklist.Source.TFA
+			? new LinkedHashMap<>(captures.getOrDefault(SyncChecklist.Source.TFA, Map.of())) : Map.of();
 		captures.putAll(records);
+		if (source == SyncChecklist.Source.TFA)
+		{
+			// Retain prior manually visited sections for an auto-off/manual bulk sync.
+			Map<String, Double> cumulative = new LinkedHashMap<>();
+			// Earlier sections are in the progress observation, not inferred from chat.
+			cumulative.putAll(priorTfa);
+			cumulative.putAll(pbs);
+			captures.put(SyncChecklist.Source.TFA, cumulative);
+		}
 		SyncChecklistTracker.Ticket ticket = checklistTracker.capture(scope, records);
 		if (ticket == null) return;
 		refreshChecklist(scope);
@@ -2600,10 +2666,12 @@ public class PbTrackerPlugin extends Plugin
 				if (tracker != checklistTracker || generation != tracker.generation()
 					|| !ticket.scope.equals(checklistScopeActive)) return;
 				confirmed = tracker.confirm(ticket, lookup.player.pbs, System.currentTimeMillis());
+				if (ticket.records.containsKey(SyncChecklist.Source.TFA)) tfaProgress.confirm(ticket.scope, lookup.player.pbs);
 			}
+			updateTfaProgress(ticket.scope);
 			refreshChecklist(ticket.scope);
 			if (ticket.scope.equals(checklistScopeActive)) refreshBossList();
-			String message = SyncChecklistFeedback.success(confirmed, Boolean.getBoolean("pbtracker.localTest"));
+			String message = SyncChecklistFeedback.success(confirmed, Boolean.getBoolean("pbtracker.localTest"), tfaProgress.snapshot(ticket.scope));
 			if (message != null) clientThread.invokeLater(() ->
 			{
 				synchronized (tracker)

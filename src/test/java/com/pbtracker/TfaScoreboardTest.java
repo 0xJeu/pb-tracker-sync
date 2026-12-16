@@ -9,6 +9,20 @@ import static org.junit.Assert.*;
 
 public class TfaScoreboardTest
 {
+	@Test public void observationDistinguishesDashFromRoundedAndUnknown()
+	{
+		List<TfaScoreboard.Cell> cells = table("Dreadnoth");
+		cells.set(9, cell("-", 150, 100));
+		cells.set(14, cell("18:20", 150, 130));
+		TfaScoreboard.Scan scan = TfaScoreboard.scan(cells);
+		assertEquals(Map.of(1, 0.0), scan.rows.get("Dreadnoth the Jellied"));
+		assertTrue(scan.pbs.isEmpty());
+		assertTrue(TfaScoreboard.parse(cells).isEmpty());
+		assertEquals(scan.rows, TfaScoreboard.scanTables(subtree(cells)).rows);
+		assertTrue(TfaScoreboard.scanTables(widget(null, new Rectangle(),
+			subtree(cells), subtree(cells))).rows.isEmpty());
+	}
+
 	private net.runelite.api.widgets.Widget widget(String text, Rectangle bounds,
 		net.runelite.api.widgets.Widget... children)
 	{

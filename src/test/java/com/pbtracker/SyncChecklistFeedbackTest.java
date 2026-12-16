@@ -7,6 +7,12 @@ import static com.pbtracker.SyncChecklist.Source.*;
 
 public class SyncChecklistFeedbackTest
 {
+	@Test public void savedTfaRecordsDoNotImplyAllSectionsChecked()
+	{
+		String message = SyncChecklistFeedback.success(Map.of(TFA, 6), true, new TfaSyncProgress().snapshot("s"));
+		assertTrue(message.endsWith("TFA setup: 0 of 9 sections checked."));
+		assertNull(SyncChecklistFeedback.success(Map.of(), true, new TfaSyncProgress().snapshot("s")));
+	}
 	@Test public void adventureLogSummaryDoesNotDuplicateDerivedRaidMessages()
 	{
 		assertEquals("[PB Tracker - Local test] Adventure Log synced successfully (57 records).",

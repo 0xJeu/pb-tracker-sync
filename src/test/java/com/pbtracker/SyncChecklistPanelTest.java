@@ -10,6 +10,25 @@ import static org.junit.Assert.*;
 
 public class SyncChecklistPanelTest
 {
+	@Test public void tfaOneSyncedPageCannotClaimWholeRaidFinished() throws Exception
+	{
+		SwingUtilities.invokeAndWait(() -> {
+			SyncChecklistPanel panel = new SyncChecklistPanel();
+			List<SyncChecklist.Entry> rows = new ArrayList<>();
+			for (SyncChecklist.Source source : SyncChecklist.Source.values()) rows.add(new SyncChecklist.Entry(source, 123, null));
+			panel.setSyncChecklist(rows, true);
+			panel.setRequirements(SyncRequirements.unknown(), 99, true);
+			panel.setPreciseTiming(true);
+			TfaSyncProgress progress = new TfaSyncProgress();
+			progress.observe("s", java.util.Map.of("Overall", TfaProgressOverlayTest.emptySizes()));
+			panel.setTfaProgress(progress.snapshot("s"));
+			assertTrue(hasText(panel, "1 of 9 sections checked"));
+			assertFalse(hasText(panel, "All up to date"));
+			panel.setSyncChecklist(rows, false);
+			assertFalse(hasText(panel, "1 of 9 sections checked"));
+		});
+	}
+
 	@Test public void preciseTimingWarningHasInstructionsAndClearsWhenEnabledOrLoggedOut() throws Exception
 	{
 		SwingUtilities.invokeAndWait(() -> {

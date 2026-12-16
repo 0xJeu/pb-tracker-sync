@@ -116,14 +116,66 @@ final class TfaScoreboard
 
 	static Map<String, Double> parse(List<Cell> cells)
 	{
-		Map<String, Double> result = new LinkedHashMap<>();
+		return scan(cells).pbs;
+	}
+
+	static final class Scan
+	{
+		final Map<String, Map<Integer, Double>> rows = new LinkedHashMap<>();
+		final Map<String, Double> pbs = new LinkedHashMap<>();
+	}
+
+	static Scan scanTables(Widget root)
+	{
+		Scan result = new Scan();
+		scanTables(root, result, new java.util.HashSet<>(),
+			java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
+		return result;
+	}
+
+	private static void scanTables(Widget root, Scan result, java.util.Set<String> duplicates,
+		java.util.Set<Widget> seen)
+	{
+		if (root == null || !seen.add(root) || root.isHidden()) return;
+		List<Cell> table = cells(root);
+		long headers = table.stream().filter(c -> c.text.equalsIgnoreCase("Personal")).count();
+		if (headers == 1)
+		{
+			Scan parsed = scan(table);
+			for (String section : parsed.rows.keySet())
+			{
+				if (duplicates.contains(section)) continue;
+				if (result.rows.remove(section) != null) duplicates.add(section);
+				else result.rows.put(section, parsed.rows.get(section));
+			}
+			result.pbs.clear();
+			result.rows.forEach((section, rows) -> rows.forEach((size, seconds) -> {
+				if (seconds > 0) result.pbs.put(key(section, size), seconds);
+			}));
+			return;
+		}
+		if (headers == 0) return;
+		for (Widget[] children : new Widget[][] {root.getChildren(), root.getDynamicChildren(), root.getStaticChildren()})
+			if (children != null) for (Widget child : children) scanTables(child, result, duplicates, seen);
+	}
+
+	static String key(String section, int size)
+	{
+		return BASE + (section.equals("Overall") ? "" : " - " + section)
+			+ " - Fastest Overall (" + size + " player)";
+	}
+
+	static Scan scan(List<Cell> cells)
+	{
+		Scan observation = new Scan();
+		Map<String, Double> result = observation.pbs;
 		cells = new ArrayList<>(cells);
 		cells.removeIf(c -> c.bounds.x < 0 || c.bounds.y < 0 || c.bounds.width <= 0 || c.bounds.height <= 0);
 		if (cells.stream().anyMatch(c -> c.text.toLowerCase(Locale.ROOT).contains("practice")
-			&& !c.text.equalsIgnoreCase("Completions (Practice)"))) return result;
+			&& !c.text.equalsIgnoreCase("Completions (Practice)"))) return observation;
 		List<Cell> personalHeaders = new ArrayList<>();
 		for (Cell c : cells) if (c.text.equalsIgnoreCase("Personal")) personalHeaders.add(c);
-		if (personalHeaders.size() != 1) return result;
+		if (personalHeaders.size() != 1) return observation;
 		Cell personal = personalHeaders.get(0);
 		Cell global = null;
 		String section = null;
@@ -132,28 +184,28 @@ final class TfaScoreboard
 			if (!sameRow(c, personal)) continue;
 			if (c.text.equalsIgnoreCase("Global") && c.bounds.getCenterX() > personal.bounds.getCenterX())
 			{
-				if (global != null) return result;
+				if (global != null) return observation;
 				global = c;
 			}
 			String candidate = SECTIONS.get(c.text.toLowerCase(Locale.ROOT));
 			if (candidate != null && c.bounds.getCenterX() < personal.bounds.getCenterX())
 			{
-				if (section != null) return result;
+				if (section != null) return observation;
 				section = candidate;
 			}
 		}
-		if (section == null || global == null) return result;
+		if (section == null || global == null) return observation;
 		Cell completion = null;
 		for (Cell c : cells)
 		{
 			if (c.text.equalsIgnoreCase("Completion Time") && c.bounds.y > personal.bounds.y
 				&& c.bounds.getCenterX() < personal.bounds.getCenterX())
 			{
-				if (completion != null) return result;
+				if (completion != null) return observation;
 				completion = c;
 			}
 		}
-		if (completion == null) return result;
+		if (completion == null) return observation;
 		double columnRadius = (global.bounds.getCenterX() - personal.bounds.getCenterX()) / 2;
 		java.util.Set<String> sizes = new java.util.HashSet<>();
 		for (Cell label : cells)
@@ -161,7 +213,7 @@ final class TfaScoreboard
 			Matcher size = SIZE.matcher(label.text);
 			if (!size.matches() || label.bounds.y <= completion.bounds.y
 				|| label.bounds.getCenterX() >= personal.bounds.getCenterX()) continue;
-			if (!sizes.add(size.group(1))) return new LinkedHashMap<>();
+			if (!sizes.add(size.group(1))) return new Scan();
 			List<Cell> values = new ArrayList<>();
 			for (Cell c : cells)
 			{
@@ -171,6 +223,12 @@ final class TfaScoreboard
 				}
 			}
 			if (values.size() != 1) continue;
+			int team = Integer.parseInt(size.group(1));
+			if (values.get(0).text.equals("-"))
+			{
+				observation.rows.computeIfAbsent(section, ignored -> new LinkedHashMap<>()).put(team, 0.0);
+				continue;
+			}
 			Matcher time = TIME.matcher(values.get(0).text);
 			// Require fractional precision: rounded whole seconds can falsely beat a precise PB.
 			if (!time.matches()) continue;
@@ -182,7 +240,8 @@ final class TfaScoreboard
 			String key = BASE + (section.equals("Overall") ? "" : " - " + section)
 				+ " - Fastest Overall (" + size.group(1) + " player)";
 			result.put(key, seconds);
+			observation.rows.computeIfAbsent(section, ignored -> new LinkedHashMap<>()).put(team, seconds);
 		}
-		return result;
+		return observation;
 	}
 }

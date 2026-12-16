@@ -23,6 +23,7 @@ final class SyncChecklistPanel extends JPanel
 	private boolean accountReady;
 	private int constructionLevel;
 	private Boolean preciseTimingEnabled;
+	private TfaSyncProgress.Snapshot tfaProgress;
 	private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("MMM d, uuuu h:mm a");
 
 	SyncChecklistPanel()
@@ -49,6 +50,7 @@ final class SyncChecklistPanel extends JPanel
 		if (!loggedIn)
 		{
 			preciseTimingEnabled = null;
+			tfaProgress = null;
 			expanded.clear();
 			if (this.loggedIn)
 			{
@@ -89,6 +91,17 @@ final class SyncChecklistPanel extends JPanel
 		render();
 	}
 
+	void setTfaProgress(TfaSyncProgress.Snapshot snapshot)
+	{
+		if (!SwingUtilities.isEventDispatchThread())
+		{
+			SwingUtilities.invokeLater(() -> setTfaProgress(snapshot));
+			return;
+		}
+		tfaProgress = snapshot;
+		render();
+	}
+
 	private boolean skipped(SyncChecklist.Entry entry, SyncRequirements.Status status)
 	{
 		boolean hasTimestamp = entry != null && entry.lastSyncedAt > 0;
@@ -116,6 +129,17 @@ final class SyncChecklistPanel extends JPanel
 		for (SyncChecklist.Entry entry : currentRows)
 		{
 			if (entry != null && entry.source != null) entries.put(entry.source, entry);
+		}
+		if (loggedIn && tfaProgress != null)
+		{
+			SyncChecklist.Entry prior = entries.get(SyncChecklist.Source.TFA);
+			SyncRequirements.Status access = requirements.get(SyncChecklist.Source.TFA);
+			boolean locked = accountReady && access != null && access.access == SyncRequirements.Access.LOCKED
+				&& (prior == null || (prior.lastSyncedAt == 0 && (prior.message == null || "No records".equals(prior.message))));
+			if (!locked && !tfaProgress.complete()) entries.put(SyncChecklist.Source.TFA, new SyncChecklist.Entry(
+				SyncChecklist.Source.TFA, prior == null ? 0 : prior.lastSyncedAt, tfaProgress.checkedCount + " of 9 sections checked"));
+			else if (tfaProgress.complete() && tfaProgress.noRecords()) entries.put(SyncChecklist.Source.TFA,
+				new SyncChecklist.Entry(SyncChecklist.Source.TFA, 0, "No records"));
 		}
 		int needs = 0;
 		int successfulCount = 0;
@@ -178,7 +202,14 @@ final class SyncChecklistPanel extends JPanel
 			}
 			JPanel details = new JPanel(new GridBagLayout());
 			details.setBackground(PbTrackerTheme.BG);
-			StringBuilder copy = new StringBuilder("How to sync\n");
+			StringBuilder copy = new StringBuilder();
+			if (source == SyncChecklist.Source.TFA && loggedIn && tfaProgress != null)
+			{
+				copy.append("TFA section progress\n");
+				for (TfaSyncProgress.Section section : tfaProgress.sections)
+					copy.append("- ").append(section.name).append(": ").append(TfaProgressOverlay.status(section)).append("\n\n");
+			}
+			copy.append("How to sync\n");
 			for (String step : SyncRequirements.steps(source)) copy.append("- ").append(step).append("\n\n");
 			copy.append("\nRequirements\n");
 			for (String requirement : SyncRequirements.requirements(source)) copy.append("- ").append(requirement).append("\n\n");

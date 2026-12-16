@@ -9,6 +9,14 @@ final class SyncChecklistFeedback
 {
 	private SyncChecklistFeedback() {}
 
+	static String success(Map<SyncChecklist.Source, Integer> confirmed, boolean local, TfaSyncProgress.Snapshot progress)
+	{
+		String message = success(confirmed, local);
+		if (message != null && progress != null && confirmed.containsKey(SyncChecklist.Source.TFA))
+			message += " TFA setup: " + progress.checkedCount + " of 9 sections checked.";
+		return message;
+	}
+
 	static String success(Map<SyncChecklist.Source, Integer> confirmed, boolean local)
 	{
 		if (confirmed == null || confirmed.isEmpty()) return null;

@@ -63,6 +63,11 @@ public class SyncChecklistHttpTest
 			});
 			String key = "Fractured Archive - Ocellus - Fastest Overall (8 player)";
 			Map<String, Double> payload = Map.of(key, 300.6);
+			TfaSyncProgress progress = new TfaSyncProgress();
+			Map<Integer, Double> observation = TfaProgressOverlayTest.emptySizes();
+			observation.put(8, 300.6);
+			progress.observe("local", Map.of("Ocellus", observation));
+			assertEquals(0, progress.snapshot("local").checkedCount);
 			SyncChecklistTracker.Ticket ticket = tracker.capture("account|" + base, SyncChecklistTracker.sourcesFor(SyncChecklist.Source.TFA, payload));
 			assertNotNull(ticket);
 			assertEquals(0, tracker.entries(ticket.scope).stream().filter(e -> e.source == SyncChecklist.Source.TFA).findFirst().get().lastSyncedAt);
@@ -81,6 +86,8 @@ public class SyncChecklistHttpTest
 			SyncClient.PlayerLookupResult lookup = client.lookupPlayerById(ack.get().playerId, base);
 			assertEquals(SyncClient.LookupKind.FOUND, lookup.kind);
 			Map<SyncChecklist.Source, Integer> confirmed = tracker.confirm(ticket, lookup.player.pbs, 123456L);
+			progress.confirm("local", lookup.player.pbs);
+			assertEquals(storeRecords ? 1 : 0, progress.snapshot("local").checkedCount);
 			assertEquals(storeRecords ? Map.of(SyncChecklist.Source.TFA, 1) : Map.of(), confirmed);
 			assertEquals(storeRecords, SyncChecklistFeedback.success(confirmed, true) != null);
 			SyncChecklist.Entry state = tracker.entries(ticket.scope).stream().filter(e -> e.source == SyncChecklist.Source.TFA).findFirst().get();
