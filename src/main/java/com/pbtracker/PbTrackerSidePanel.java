@@ -13,7 +13,7 @@ import java.awt.Component;
 import java.util.function.Supplier;
 
 /**
- * Root side panel: three tabs (My PBs / Player Search / Bosses), matching
+ * Root side panel: My PBs / Player Search / Bosses / Setup, matching
  * the website's own three top-level views (player lookup, boss leaderboard)
  * plus a "my own stats" shortcut the site doesn't need (it's not tied to a
  * logged-in account the way the plugin is).
@@ -31,10 +31,11 @@ import java.util.function.Supplier;
  */
 class PbTrackerSidePanel extends PluginPanel
 {
-	private final JTabbedPane tabs = new JTabbedPane();
+	private final JTabbedPane tabs = new CompactPluginTabs();
 	private final MyPbsTab myPbsTab;
 	private final PlayerSearchTab searchTab;
 	private final BossesTab bossesTab;
+	private final SyncChecklistPanel setupTab = new SyncChecklistPanel();
 
 	private final JPanel backBar = new JPanel(new BorderLayout());
 	private Component previousTab;
@@ -54,6 +55,7 @@ class PbTrackerSidePanel extends PluginPanel
 		tabs.addTab("My PBs", myPbsTab);
 		tabs.addTab("Search", searchTab);
 		tabs.addTab("Bosses", bossesTab);
+		tabs.addTab("Setup", setupTab);
 
 		setUpBackBar();
 		add(backBar, BorderLayout.NORTH);
@@ -144,5 +146,35 @@ class PbTrackerSidePanel extends PluginPanel
 	{
 		myPbsTab.onSettingsChanged();
 		searchTab.onSettingsChanged();
+	}
+
+	/** Caller supplies account-scoped history; the panel handles EDT dispatch. */
+	void setSyncChecklist(java.util.List<SyncChecklist.Entry> rows, boolean loggedIn)
+	{
+		setupTab.setSyncChecklist(rows, loggedIn);
+	}
+
+	void showSetupTab()
+	{
+		if (!javax.swing.SwingUtilities.isEventDispatchThread())
+		{
+			javax.swing.SwingUtilities.invokeLater(this::showSetupTab);
+			return;
+		}
+		tabs.setSelectedComponent(setupTab);
+		previousTab = null;
+		backBar.setVisible(false);
+		revalidate();
+		repaint();
+	}
+
+	void setRequirements(java.util.Map<SyncChecklist.Source, SyncRequirements.Status> requirements, int constructionLevel, boolean accountReady)
+	{
+		setupTab.setRequirements(requirements, constructionLevel, accountReady);
+	}
+
+	void setPreciseTiming(Boolean enabled)
+	{
+		setupTab.setPreciseTiming(enabled);
 	}
 }

@@ -9,6 +9,10 @@ import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
 import net.runelite.api.MessageNode;
 import net.runelite.api.Player;
+import net.runelite.api.Quest;
+import net.runelite.api.QuestState;
+import net.runelite.api.Skill;
+import net.runelite.api.WorldType;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
@@ -119,8 +123,14 @@ public class PbTrackerPlugin extends Plugin
 	// wording (kill/run/Room time/Overall time/Wave time, plus inconsistent
 	// parenthesis usage) varies more than expected.
 	private static final Pattern RECORD_PATTERN = Pattern.compile(
-		"^Fastest (?<descriptor>.+): (?<value>-|[0-9:]+(?:\\.[0-9]+)?)$"
+		"^Fastest (?<descriptor>.+):(?: (?<value>.*))?$"
 	);
+
+	static Matcher matchCounterRecord(String line)
+	{
+		Matcher matcher = RECORD_PATTERN.matcher(line);
+		return matcher.matches() ? matcher : null;
+	}
 
 	// Doom of Mokhaiotl reports a fastest-time PB per delve level in chat -
 	// levels 1-8 individually and a combined "8+" past that. Unlike every other
@@ -139,7 +149,15 @@ public class PbTrackerPlugin extends Plugin
 		"delve level:\\s*(?<level>\\d+\\+?)(?:\\s*\\(\\d+\\))?\\s*duration:\\s*[0-9:.]+\\.?\\s*personal best:\\s*(?<time>[0-9:.]+)",
 		Pattern.CASE_INSENSITIVE
 	);
-	private static final Pattern DELVE_TIME_PATTERN = Pattern.compile("^(\\d+):([0-5]?\\d(?:\\.\\d+)?)$");
+	// Loose mirror of RuneLite Chat Commands' NEW_PB_PATTERN/KILL_DURATION_PATTERN,
+	// which match anywhere in a line, phase lines included. "pb" is the
+	// existing PB on a non-PB line; otherwise "shown" is the new PB.
+	private static final Pattern CHAT_PB_PATTERN = Pattern.compile(
+		"(?:duration:|subdued in|completion time:)\\s*(?<shown>[0-9:.]+?)\\.?\\s*(?:\\(new personal best\\)|personal best:\\s*(?<pb>[0-9:.]+))",
+		Pattern.CASE_INSENSITIVE
+	);
+	private static final int PAIRED_TICK_WINDOW = 5;
+	private static final Pattern DELVE_TIME_PATTERN =Pattern.compile("^(\\d+):([0-5]?\\d(?:\\.\\d+)?)$");
 
 	// Matches the Journalscroll TITLE widget's text (distinct from the
 	// TEXTLAYER widget the Counters records themselves live in). Confirmed
@@ -289,6 +307,9 @@ public class PbTrackerPlugin extends Plugin
 	private net.runelite.client.callback.ClientThread clientThread;
 
 	@Inject
+	private net.runelite.client.ui.overlay.OverlayManager overlayManager;
+
+	@Inject
 	private PbTrackerConfig config;
 
 	@Inject
@@ -318,8 +339,38 @@ public class PbTrackerPlugin extends Plugin
 	private boolean doomScoreboardLoaded;
 	private static final String TFA_CACHE_GROUP = "pbtrackerTfa";
 	private int tfaReadCountdown;
-	private Map<String, Double> lastTfaCapture = Map.of();
+	private volatile boolean tfaCaptureInvalidated;
+	private String tfaLocalDiagnostic;
+	private Map<String, Double> lastTfaChecklistCapture = Map.of();
+	private volatile String checklistScopeActive;
+	private final Map<String, Map<SyncChecklist.Source, Map<String, Double>>> checklistCaptures = new java.util.concurrent.ConcurrentHashMap<>();
+	private SyncChecklistTracker checklistTracker;
+	private volatile Map<SyncChecklist.Source, SyncRequirements.Status> checklistRequirements = SyncRequirements.unknown();
+	private volatile int checklistConstruction;
+	private volatile boolean checklistAccountReady;
+	private volatile Boolean preciseTimingEnabled;
+	private final PreciseTimingReminder preciseTimingReminder = new PreciseTimingReminder();
+	private PreciseTimingOverlay preciseTimingOverlay;
+	private int checklistRequirementWarmup;
+	private final Map<RaidScoreboard.Board, RaidBoardCaptureGate> raidBoardGates = new java.util.EnumMap<>(RaidScoreboard.Board.class);
+	private final Map<RaidScoreboard.Board, Set<Integer>> emptyRaidModes = new java.util.EnumMap<>(RaidScoreboard.Board.class);
+
+	static boolean walkthroughMode()
+	{
+		return Boolean.getBoolean("pbtracker.localTest") && Boolean.getBoolean("pbtracker.checklistWalkthrough");
+	}
+
+	private String checklistScope(String hash)
+	{
+		return checklistScope(hash, syncClient.apiBaseUrl());
+	}
+
+	private String checklistScope(String hash, String backend)
+	{
+		return hash + "|" + backend + "|" + System.getProperty("pbtracker.checklistSession", "normal");
+	}
 	private final DelveChatCapture delveChatCapture = new DelveChatCapture();
+	private final SkippedPbQueue skippedPbs = new SkippedPbQueue();
 	private Dt2Scoreboard pendingDt2Scoreboard;
 	private final Object loginSyncLock = new Object();
 	private final LoginSyncSession loginSyncSession = new LoginSyncSession();
@@ -329,6 +380,11 @@ public class PbTrackerPlugin extends Plugin
 		new AutomaticSyncDeduplicator(AUTOMATIC_DUPLICATE_WINDOW_MILLIS);
 	private final InstallRecoveryCircuitBreaker installRecoveryCircuitBreaker =
 		new InstallRecoveryCircuitBreaker();
+
+	static String syncStateGroup()
+	{
+		return Boolean.getBoolean("pbtracker.localTest") ? "pbtrackerLocalTest" : SETTINGS_GROUP;
+	}
 	// Manual syncs bypass this store's gate. A 409 credential mismatch also
 	// clears the current account's value so an install-recovery probe cannot be
 	// mistaken for an unchanged successful payload.
@@ -338,19 +394,19 @@ public class PbTrackerPlugin extends Plugin
 			@Override
 			public String get(String key)
 			{
-				return configManager.getConfiguration(SETTINGS_GROUP, key);
+				return configManager.getConfiguration(syncStateGroup(), key);
 			}
 
 			@Override
 			public void set(String key, String value)
 			{
-				configManager.setConfiguration(SETTINGS_GROUP, key, value);
+				configManager.setConfiguration(syncStateGroup(), key, value);
 			}
 
 			@Override
 			public void unset(String key)
 			{
-				configManager.unsetConfiguration(SETTINGS_GROUP, key);
+				configManager.unsetConfiguration(syncStateGroup(), key);
 			}
 		});
 	private final PersistedRecoveryRetryStore persistedRecoveryRetryStore =
@@ -359,19 +415,19 @@ public class PbTrackerPlugin extends Plugin
 			@Override
 			public String get(String key)
 			{
-				return configManager.getConfiguration(SETTINGS_GROUP, key);
+				return configManager.getConfiguration(syncStateGroup(), key);
 			}
 
 			@Override
 			public void set(String key, String value)
 			{
-				configManager.setConfiguration(SETTINGS_GROUP, key, value);
+				configManager.setConfiguration(syncStateGroup(), key, value);
 			}
 
 			@Override
 			public void unset(String key)
 			{
-				configManager.unsetConfiguration(SETTINGS_GROUP, key);
+				configManager.unsetConfiguration(syncStateGroup(), key);
 			}
 		});
 	private final LocalProfileLoadCoordinator localProfileLoadCoordinator = new LocalProfileLoadCoordinator();
@@ -393,6 +449,17 @@ public class PbTrackerPlugin extends Plugin
 	@Override
 	protected void startUp()
 	{
+		preciseTimingEnabled = null;
+		preciseTimingReminder.reset();
+		preciseTimingOverlay = new PreciseTimingOverlay(() -> checklistScopeActive != null
+			&& Boolean.FALSE.equals(preciseTimingEnabled) && client.getGameState() == GameState.LOGGED_IN);
+		overlayManager.add(preciseTimingOverlay);
+		checklistTracker = new SyncChecklistTracker(new PersistedFingerprintStore.ConfigStore()
+		{
+			public String get(String key) { return configManager.getConfiguration("pbtrackerChecklist", key); }
+			public void set(String key, String value) { configManager.setConfiguration("pbtrackerChecklist", key, value); }
+			public void unset(String key) { configManager.unsetConfiguration("pbtrackerChecklist", key); }
+		});
 		installSecret = getOrCreateInstallSecret();
 		recoveryRetryCoordinator = new InstallRecoveryRetryCoordinator(
 			System::currentTimeMillis,
@@ -407,6 +474,7 @@ public class PbTrackerPlugin extends Plugin
 		chatCommandManager.registerCommandAsync(PBR_COMMAND_STRING, this::pbrLookup);
 
 		sidePanel = new PbTrackerSidePanel(syncClient, spriteManager, config, localProfileLoadCoordinator, () -> accountHash);
+		if (walkthroughMode()) javax.swing.SwingUtilities.invokeLater(() -> sidePanel.showSetupTab());
 		navButton = net.runelite.client.ui.NavigationButton.builder()
 			.tooltip("PB Tracker")
 			.icon(buildNavIcon())
@@ -481,6 +549,11 @@ public class PbTrackerPlugin extends Plugin
 	@Override
 	protected void shutDown()
 	{
+		if (checklistTracker != null) checklistTracker.invalidatePending(checklistScopeActive);
+		checklistScopeActive = null;
+		if (preciseTimingOverlay != null) overlayManager.remove(preciseTimingOverlay);
+		preciseTimingEnabled = null;
+		preciseTimingReminder.reset();
 		resetLoginSyncSession();
 		installRecoveryCircuitBreaker.clear();
 		chatCommandManager.unregisterCommand(PBR_COMMAND_STRING);
@@ -509,9 +582,14 @@ public class PbTrackerPlugin extends Plugin
 		{
 			resetLoginSyncSession();
 			localProfileLoadCoordinator.reset();
+			if (checklistTracker != null) checklistTracker.invalidatePending(checklistScopeActive);
+			checklistScopeActive = null;
+			preciseTimingEnabled = null;
+			preciseTimingReminder.reset();
 			if (sidePanel != null)
 			{
 				javax.swing.SwingUtilities.invokeLater(() -> sidePanel.onLocalPlayerChanged(null));
+				javax.swing.SwingUtilities.invokeLater(() -> sidePanel.setSyncChecklist(SyncChecklist.empty(), false));
 			}
 		}
 	}
@@ -520,9 +598,21 @@ public class PbTrackerPlugin extends Plugin
 	{
 		String currentAccountHash = String.valueOf(client.getAccountHash());
 		accountHash = currentAccountHash;
-		lastTfaCapture = Map.of();
+		String scope = checklistScope(currentAccountHash);
+		if (!scope.equals(checklistScopeActive))
+		{
+			preciseTimingEnabled = null;
+			checklistRequirements = SyncRequirements.unknown();
+			checklistConstruction = 0;
+			checklistAccountReady = false;
+			emptyRaidModes.clear();
+			raidBoardGates.values().forEach(RaidBoardCaptureGate::reset);
+		}
+		checklistScopeActive = scope;
+		checklistRequirementWarmup = 3;
+		refreshChecklist(checklistScopeActive);
 		recoveryRetryCoordinator.activateAccount(currentAccountHash);
-		if (config.syncOnLogin())
+		if (config.syncOnLogin() && !walkthroughMode())
 		{
 			scheduleLoginSync(currentAccountHash);
 		}
@@ -759,8 +849,12 @@ public class PbTrackerPlugin extends Plugin
 		{
 			if ("autoSync".equals(event.getKey()) && "true".equals(event.getNewValue()))
 			{
-				// Re-read the still-open board after switching auto-sync on.
-				clientThread.invokeLater(() -> lastTfaCapture = Map.of());
+				tfaCaptureInvalidated = true;
+			}
+			if ("apiBaseUrl".equals(event.getKey()) && accountHash != null && checklistScopeActive != null)
+			{
+				checklistScopeActive = checklistScope(accountHash);
+				refreshChecklist(checklistScopeActive);
 			}
 			// The config panel has no notion of a "button" - toggling a
 			// checkbox to trigger an action is the usual RuneLite idiom for
@@ -790,7 +884,7 @@ public class PbTrackerPlugin extends Plugin
 			return;
 		}
 
-		if (!config.autoSync() || !CONFIG_GROUP.equals(event.getGroup()))
+		if (walkthroughMode() || !config.autoSync() || !CONFIG_GROUP.equals(event.getGroup()))
 		{
 			return;
 		}
@@ -824,6 +918,16 @@ public class PbTrackerPlugin extends Plugin
 			{
 				log.debug("Skipping {} PB {}s: equals a Doom delve time seen this session", boss, seconds);
 				setStatus("Skipped a " + titleCase(boss) + " PB that matches a Doom delve time (a RuneLite chat-tracking mix-up).");
+				skippedPbs.add(canonicalBossKey(boss), seconds, "delve_leak");
+				syncPbs(new HashMap<>());
+				return;
+			}
+			if (delveChatCapture.isUnpairedPbLeak(client.getAccountHash(), seconds, client.getTickCount()))
+			{
+				log.debug("Skipping {} PB {}s: matches a mid-fight chat time, not a kill", boss, seconds);
+				setStatus("Skipped a " + titleCase(boss) + " PB that matches a mid-fight phase time (a RuneLite chat-tracking mix-up).");
+				skippedPbs.add(canonicalBossKey(boss), seconds, "phase_leak");
+				syncPbs(new HashMap<>());
 				return;
 			}
 			Map<String, Double> single = new HashMap<>();
@@ -1288,10 +1392,14 @@ public class PbTrackerPlugin extends Plugin
 	@Subscribe
 	public void onWidgetLoaded(WidgetLoaded event)
 	{
+		for (RaidScoreboard.Board board : RaidScoreboard.Board.values())
+		{
+			if (event.getGroupId() == board.group) raidBoardGates.computeIfAbsent(board, key -> new RaidBoardCaptureGate()).reset();
+		}
 		if (event.getGroupId() == TfaScoreboard.GROUP)
 		{
 			tfaReadCountdown = 0;
-			lastTfaCapture = Map.of();
+			lastTfaChecklistCapture = Map.of();
 		}
 		if (event.getGroupId() == InterfaceID.JOURNALSCROLL)
 		{
@@ -1318,7 +1426,9 @@ public class PbTrackerPlugin extends Plugin
 	@Subscribe
 	public void onChatMessage(ChatMessage event)
 	{
+		if (walkthroughMode()) return;
 		delveChatCapture.noteDelveTime(event.getType(), event.getMessage(), client.getAccountHash());
+		delveChatCapture.noteChatPbTime(event.getType(), event.getMessage(), client.getAccountHash(), client.getTickCount());
 		Map<String, Double> pb = delveChatCapture.pbToSync(
 			config.autoSync(), event.getType(), event.getMessage(), client.getAccountHash());
 		if (pb != null)
@@ -1339,6 +1449,53 @@ public class PbTrackerPlugin extends Plugin
 		// account hash -> every delve PB time chat reported this session, in
 		// any precision (RuneLite leaks whole-second ones too).
 		private final Map<Long, Set<Double>> delveTimesSeen = new HashMap<>();
+		// account hash -> times isUnpairedPbLeak flagged, so bulk syncs skip them too.
+		private final Map<Long, Set<Double>> phaseLeakTimes = new HashMap<>();
+		// account hash -> time from any game "duration ... personal best" line -> last tick it appeared.
+		private final Map<Long, Map<Double, Integer>> chatPbTicks = new HashMap<>();
+
+		/** Remembers when a game line reported a PB-shaped time, for isUnpairedPbLeak. */
+		synchronized void noteChatPbTime(ChatMessageType type, String message, long accountHash, int tick)
+		{
+			if (message == null || (type != ChatMessageType.GAMEMESSAGE && type != ChatMessageType.SPAM))
+			{
+				return;
+			}
+			Matcher matcher = CHAT_PB_PATTERN.matcher(Text.removeTags(message));
+			if (!matcher.find())
+			{
+				return;
+			}
+			String time = matcher.group("pb") != null ? matcher.group("pb") : matcher.group("shown");
+			Double seconds = parseChatTime(time.replaceAll("\\.+$", ""));
+			if (seconds != null)
+			{
+				chatPbTicks.computeIfAbsent(accountHash, k -> new HashMap<>()).put(seconds, tick);
+			}
+		}
+
+		/**
+		 * True when a RuneLite PB equals a chat PB time last seen several ticks
+		 * before the PB was saved. RuneLite's Chat Commands matches "duration:
+		 * ... (new personal best)" anywhere in a line, so a mid-fight phase
+		 * line (Yama phase 1, Phosani's first shield) is held unpaired and saved
+		 * as the boss PB when the kill-count line arrives at the end. A real PB
+		 * line arrives in the same tick as the save.
+		 * shortcut: assumes a real PB line and its kill-count line land within
+		 * PAIRED_TICK_WINDOW ticks; widen it if a boss turns out to space them.
+		 */
+		synchronized boolean isUnpairedPbLeak(long accountHash, double seconds, int tick)
+		{
+			for (Map.Entry<Double, Integer> seen : chatPbTicks.getOrDefault(accountHash, Map.of()).entrySet())
+			{
+				if (Math.abs(seen.getKey() - seconds) < 0.005 && tick - seen.getValue() > PAIRED_TICK_WINDOW)
+				{
+					phaseLeakTimes.computeIfAbsent(accountHash, k -> new HashSet<>()).add(seconds);
+					return true;
+				}
+			}
+			return false;
+		}
 
 		/** Remembers the PB time a game delve line reports, for isLikelyDelveLeak. */
 		synchronized void noteDelveTime(ChatMessageType type, String message, long accountHash)
@@ -1365,6 +1522,19 @@ public class PbTrackerPlugin extends Plugin
 		 * still go out in a later bulk sync; persist the skipped pairs if that
 		 * shows up in practice.
 		 */
+		/** True when isUnpairedPbLeak already flagged this time for the account this session. */
+		synchronized boolean isKnownPhaseLeak(long accountHash, double seconds)
+		{
+			for (double seen : phaseLeakTimes.getOrDefault(accountHash, Set.of()))
+			{
+				if (Math.abs(seen - seconds) < 0.005)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
 		synchronized boolean isLikelyDelveLeak(long accountHash, String bossKey, double seconds)
 		{
 			if (bossKey.trim().toLowerCase().startsWith("doom of mokhaiotl"))
@@ -1472,6 +1642,29 @@ public class PbTrackerPlugin extends Plugin
 		return "Doom of Mokhaiotl - Delve " + level;
 	}
 
+	/** "1:02:03.6" -> 3723.6, "0:28.80" -> 28.8. Null if unparseable. */
+	static Double parseChatTime(String text)
+	{
+		String[] parts = text.trim().split(":");
+		if (parts.length < 2 || parts.length > 3)
+		{
+			return null;
+		}
+		try
+		{
+			double seconds = 0;
+			for (String part : parts)
+			{
+				seconds = seconds * 60 + Double.parseDouble(part);
+			}
+			return seconds;
+		}
+		catch (NumberFormatException ex)
+		{
+			return null;
+		}
+	}
+
 	/** "2:40.80" -> 160.80, "0:57.60" -> 57.60, "1:50" -> 110.0. Null if unparseable. */
 	static Double parseDelveTime(String text)
 	{
@@ -1493,10 +1686,20 @@ public class PbTrackerPlugin extends Plugin
 	@Subscribe
 	public void onGameTick(GameTick event)
 	{
+		if (tfaCaptureInvalidated)
+		{
+			tfaCaptureInvalidated = false;
+			lastTfaChecklistCapture = Map.of();
+		}
+		captureRaidScoreboards();
+		if (checklistRequirementWarmup > 0) checklistRequirementWarmup--;
+		// Dynamic cells change after loading and when the user changes tabs/scrolls.
 		if (tfaReadCountdown-- <= 0)
 		{
 			tfaReadCountdown = 4;
 			captureTfaScoreboard();
+			checkAccountRequirements();
+			checkPreciseTiming();
 		}
 		if (doomScoreboardLoaded)
 		{
@@ -1521,7 +1724,7 @@ public class PbTrackerPlugin extends Plugin
 		String ownerName = titleWidget == null ? null : extractAdventureLogOwnerName(Text.removeTags(titleWidget.getText()));
 		String localPlayerName = client.getLocalPlayer() == null || client.getLocalPlayer().getName() == null ? null : Text.sanitize(client.getLocalPlayer().getName());
 
-		if (isAnotherPlayersAdventureLog(ownerName, localPlayerName))
+		if (ownerName == null || localPlayerName == null || isAnotherPlayersAdventureLog(ownerName, localPlayerName))
 		{
 			// Guests can right-click and read another player's Adventure Log
 			// in their POH - the widget then shows the HOUSE OWNER's data,
@@ -1574,6 +1777,8 @@ public class PbTrackerPlugin extends Plugin
 
 		Map<String, Double> pbs = new HashMap<>();
 		String currentHeading = null;
+		boolean recognizedCountersPage = false;
+		Map<String, String> counterReadings = new LinkedHashMap<>();
 
 		for (String line : lines)
 		{
@@ -1583,8 +1788,8 @@ public class PbTrackerPlugin extends Plugin
 				continue;
 			}
 
-			Matcher matcher = RECORD_PATTERN.matcher(line);
-			if (!matcher.find())
+			Matcher matcher = matchCounterRecord(line);
+			if (matcher == null)
 			{
 				// Not a record line - treat it as the heading (activity/boss
 				// name) that the following record lines belong to.
@@ -1599,21 +1804,22 @@ public class PbTrackerPlugin extends Plugin
 
 			String descriptor = matcher.group("descriptor");
 			String valueStr = matcher.group("value");
+			String key = buildKey(currentHeading, descriptor);
+			if (!TrackedBosses.isTracked(key)) continue;
+			recognizedCountersPage = true;
+			counterReadings.put(key, valueStr);
 			if ("-".equals(valueStr))
 			{
 				// No time recorded for this stat yet.
 				continue;
 			}
 
-			Double seconds = parseTimeString(valueStr);
-			if (seconds == null)
+			Double seconds = valueStr == null ? null : parseTimeString(valueStr);
+			if (seconds == null || seconds <= 0 || !Double.isFinite(seconds))
 			{
 				continue;
 			}
 
-			String key = buildKey(currentHeading, descriptor);
-			if (key.toLowerCase(java.util.Locale.ROOT).startsWith("fractured archive")
-				&& !TrackedBosses.isTracked(key)) continue;
 			pbs.put(key, seconds);
 			syncedAdventureLogHeadings.add(currentHeading.toLowerCase());
 		}
@@ -1621,8 +1827,31 @@ public class PbTrackerPlugin extends Plugin
 		if (!pbs.isEmpty())
 		{
 			log.debug("Parsed {} PB(s) from Adventure Log Counters page", pbs.size());
-			syncPbs(pbs);
+			syncCapturedSource(SyncChecklist.Source.ADVENTURE_LOG, pbs);
 		}
+		else if (recognizedCountersPage && counterReadings.values().stream().allMatch("-"::equals)) noteEmptyChecklistSource(SyncChecklist.Source.ADVENTURE_LOG);
+		else setStatus("Choose your own Adventure Log > Counters page to read personal times.");
+		for (SyncChecklist.Source emptyRaid : verifiedEmptyRaids(counterReadings)) noteEmptyChecklistSource(emptyRaid);
+	}
+
+	static Set<SyncChecklist.Source> verifiedEmptyRaids(Map<String, String> readings)
+	{
+		Set<SyncChecklist.Source> observed = java.util.EnumSet.noneOf(SyncChecklist.Source.class);
+		Set<SyncChecklist.Source> nonEmpty = java.util.EnumSet.noneOf(SyncChecklist.Source.class);
+		for (Map.Entry<String, String> row : readings.entrySet())
+		{
+			if (!TrackedBosses.isTracked(row.getKey())) continue;
+			String key = row.getKey().toLowerCase(java.util.Locale.ROOT);
+			SyncChecklist.Source source = key.startsWith("chambers of xeric - ") ? SyncChecklist.Source.COX
+				: key.startsWith("theatre of blood - ") ? SyncChecklist.Source.TOB
+				: key.startsWith("tombs of amascut - ") ? SyncChecklist.Source.TOA
+				: key.startsWith("fractured archive - ") ? SyncChecklist.Source.TFA : null;
+			if (source == null) continue;
+			observed.add(source);
+			if (!"-".equals(row.getValue())) nonEmpty.add(source);
+		}
+		observed.removeAll(nonEmpty);
+		return observed;
 	}
 
 	static String resolvePbrPlayerName(String messageName, boolean outgoingPrivateMessage, String localPlayerName)
@@ -1633,6 +1862,112 @@ public class PbTrackerPlugin extends Plugin
 			candidate = localPlayerName;
 		}
 		return candidate == null || candidate.trim().isEmpty() ? null : candidate.trim();
+	}
+
+	private void captureTfaScoreboard()
+	{
+		if (client.getGameState() != GameState.LOGGED_IN || client.getLocalPlayer() == null
+			|| configManager.getRSProfileKey() == null) return;
+		Widget table = client.getWidget(TfaScoreboard.TABLES);
+		// Local-test-only diagnostics let us verify the real populated widget
+		// layout without guessing indices or sending any values to production.
+		if (Boolean.getBoolean("pbtracker.localTest"))
+		{
+			Widget allStats = client.getWidget((TfaScoreboard.GROUP << 16) | 24);
+			if (allStats != null && !allStats.isHidden())
+			{
+				String snapshot = TfaScoreboard.cells(allStats).stream()
+					.map(c -> c.text + " @ " + c.bounds.x + "," + c.bounds.y + "," + c.bounds.width + "," + c.bounds.height)
+					.collect(java.util.stream.Collectors.joining(" | "));
+				if (!snapshot.equals(tfaLocalDiagnostic))
+				{
+					tfaLocalDiagnostic = snapshot;
+					log.info("TFA local widget layout: {}", snapshot);
+				}
+			}
+		}
+		if (table == null || table.isHidden())
+		{
+			lastTfaChecklistCapture = Map.of();
+			return;
+		}
+		Map<String, Double> pbs = TfaScoreboard.parseTables(table);
+		if (Boolean.getBoolean("pbtracker.localTest") && !pbs.isEmpty()) log.debug("TFA Personal records parsed: {}", pbs);
+		if (pbs.isEmpty()) return;
+		if (pbs.equals(lastTfaChecklistCapture)) return;
+		lastTfaChecklistCapture = new LinkedHashMap<>(pbs);
+		Map<String, Double> best = new LinkedHashMap<>();
+		for (Map.Entry<String, Double> entry : pbs.entrySet())
+		{
+			if (!TrackedBosses.isTracked(entry.getKey())) continue;
+			Double cached = configManager.getRSProfileConfiguration(TFA_CACHE_GROUP, entry.getKey(), double.class);
+			double seconds = !walkthroughMode() && cached != null && cached > 0 && Double.isFinite(cached)
+				? Math.min(cached, entry.getValue()) : entry.getValue();
+			if (!walkthroughMode() && (cached == null || Double.compare(cached, seconds) != 0))
+				configManager.setRSProfileConfiguration(TFA_CACHE_GROUP, entry.getKey(), seconds);
+			best.put(entry.getKey(), seconds);
+		}
+		syncCapturedSource(SyncChecklist.Source.TFA, best);
+	}
+
+	private void captureRaidScoreboards()
+	{
+		if (client.getGameState() != GameState.LOGGED_IN || checklistScopeActive == null) return;
+		for (RaidScoreboard.Board board : RaidScoreboard.Board.values())
+		{
+			RaidBoardCaptureGate gate = raidBoardGates.computeIfAbsent(board, key -> new RaidBoardCaptureGate());
+			Widget root = client.getWidget(board.group << 16);
+			if (root == null || root.isHidden()) { gate.reset(); continue; }
+			List<String> overall = new ArrayList<>();
+			List<String> room = new ArrayList<>();
+			for (int size = 1; size <= board.maxSize; size++)
+			{
+				overall.add(visibleWidgetText(RaidScoreboard.personalOverallComponent(board, size)));
+				room.add(visibleWidgetText(RaidScoreboard.personalRoomComponent(board, size)));
+			}
+			int mode = client.getVarbitValue(board.varbit);
+			// Official scoreboard-init scripts listen to these transmit varps.
+			// Also require refreshed cell data: a local tab varbit alone is not
+			// proof that the server has supplied the new mode's records.
+			int transmit = client.getVarpValue(board == RaidScoreboard.Board.TOB ? 1746 : 3585);
+			List<String> snapshot = new ArrayList<>(overall);
+			snapshot.addAll(room);
+			List<String> metadata = new ArrayList<>();
+			for (int size = 1; size <= board.maxSize; size++)
+			{
+				// Public cells are freshness metadata ONLY, never parser inputs
+				// or PB payloads. They distinguish tabs when Personal is all '-'.
+				metadata.add(visibleWidgetText(RaidScoreboard.personalOverallComponent(board, size) + 2));
+				metadata.add(visibleWidgetText(RaidScoreboard.personalOverallComponent(board, size) + 3));
+			}
+			if (!gate.ready(mode, transmit, snapshot, metadata)) continue;
+			RaidScoreboard.Result result = RaidScoreboard.parse(board, mode, overall, room);
+			SyncChecklist.Source source = board == RaidScoreboard.Board.TOB ? SyncChecklist.Source.TOB : SyncChecklist.Source.TOA;
+			if (Boolean.getBoolean("pbtracker.localTest"))
+				log.info("Raid board Personal snapshot: {} mode={} transmit={} overall={} room={}", board, mode, transmit, overall, room);
+			Set<Integer> empty = emptyRaidModes.computeIfAbsent(board, key -> new HashSet<>());
+			if (!result.pbs.isEmpty())
+			{
+				empty.remove(mode);
+				syncCapturedSource(source, result.pbs);
+			}
+			else if (result.confirmedEmpty)
+			{
+				empty.add(mode);
+				boolean knownRecords = checklistCaptures.getOrDefault(checklistScopeActive, Map.of()).containsKey(source)
+					|| checklistTracker.entries(checklistScopeActive).stream().anyMatch(entry -> entry.source == source && entry.lastSyncedAt > 0);
+				// An empty Normal tab does not prove Entry/Hard/Expert are empty.
+				if (empty.size() == 3 && !knownRecords) noteEmptyChecklistSource(source);
+				else setStatus("No personal times on this " + source.label + " tab. Check the other difficulty tabs.");
+			}
+			else noteUnreadChecklistSource(source, "Personal times could not be read precisely. Enable precise timing and reopen this board.");
+		}
+	}
+
+	private String visibleWidgetText(int component)
+	{
+		Widget widget = client.getWidget(component);
+		return widget == null || widget.isHidden() || widget.getText() == null ? null : Text.removeTags(widget.getText()).trim();
 	}
 
 	private void syncDoomScoreboard()
@@ -1661,8 +1996,10 @@ public class PbTrackerPlugin extends Plugin
 		if (!pbs.isEmpty())
 		{
 			log.debug("Recovered {} timed Doom of Mokhaiotl PB(s) from its in-game scoreboard", pbs.size());
-			syncPbs(pbs);
+			syncCapturedSource(SyncChecklist.Source.DOOM, pbs);
 		}
+		else if (rawTimes.stream().allMatch("-"::equals)) noteEmptyChecklistSource(SyncChecklist.Source.DOOM);
+		else noteUnreadChecklistSource(SyncChecklist.Source.DOOM, "No precise personal times could be read. Enable precise timing and reopen the board.");
 	}
 
 	static Map<String, Double> parseDoomTimedRecords(List<String> rawTimes)
@@ -1696,6 +2033,10 @@ public class PbTrackerPlugin extends Plugin
 
 	private void syncDt2Scoreboard(Dt2Scoreboard scoreboard)
 	{
+		SyncChecklist.Source source = scoreboard.bossName.toLowerCase(java.util.Locale.ROOT).contains("duke") ? SyncChecklist.Source.DUKE
+			: scoreboard.bossName.toLowerCase(java.util.Locale.ROOT).contains("leviathan") ? SyncChecklist.Source.LEVIATHAN
+			: scoreboard.bossName.toLowerCase(java.util.Locale.ROOT).contains("vardorvis") ? SyncChecklist.Source.VARDORVIS
+			: SyncChecklist.Source.WHISPERER;
 		Widget titleWidget = client.getWidget(scoreboard.titleComponentId);
 		Widget pbWidget = client.getWidget(scoreboard.pbComponentId);
 		String title = titleWidget == null || titleWidget.getText() == null
@@ -1706,17 +2047,23 @@ public class PbTrackerPlugin extends Plugin
 			? null
 			: Text.removeTags(pbWidget.getText()).trim();
 		Double seconds = rawTime == null ? null : parseTimeString(rawTime);
+		if (bossKey != null && "-".equals(rawTime))
+		{
+			noteEmptyChecklistSource(source);
+			return;
+		}
 
-		if (bossKey == null || seconds == null)
+		if (bossKey == null || seconds == null || seconds <= 0 || !Double.isFinite(seconds))
 		{
 			log.debug("DT2 scoreboard was missing a recognizable title or PB value: title={}, value={}", title, rawTime);
+			noteUnreadChecklistSource(source, "Personal time could not be read - reopen the correct scoreboard.");
 			return;
 		}
 
 		Map<String, Double> pb = new HashMap<>();
 		pb.put(bossKey, seconds);
 		log.debug("Recovered {} PB {} from its in-game scoreboard", bossKey, rawTime);
-		syncPbs(pb);
+		syncCapturedSource(source, pb);
 	}
 
 	static String dt2ScoreboardBossKey(String bossName, String title)
@@ -1796,36 +2143,12 @@ public class PbTrackerPlugin extends Plugin
 		return name;
 	}
 
-	private void captureTfaScoreboard()
-	{
-		if (client.getGameState() != GameState.LOGGED_IN || client.getLocalPlayer() == null
-			|| configManager.getRSProfileKey() == null) return;
-		Widget table = client.getWidget(TfaScoreboard.TABLES);
-		if (table == null || table.isHidden())
-		{
-			lastTfaCapture = Map.of();
-			return;
-		}
-		Map<String, Double> pbs = TfaScoreboard.parse(TfaScoreboard.cells(table));
-		if (Boolean.getBoolean("pbtracker.localTest") && !pbs.isEmpty()) log.debug("TFA Personal records parsed: {}", pbs);
-		if (pbs.isEmpty()) return;
-		if (pbs.equals(lastTfaCapture)) return;
-		lastTfaCapture = new LinkedHashMap<>(pbs);
-		Map<String, Double> best = new LinkedHashMap<>();
-		for (Map.Entry<String, Double> entry : pbs.entrySet())
-		{
-			if (!TrackedBosses.isTracked(entry.getKey())) continue;
-			Double cached = configManager.getRSProfileConfiguration(TFA_CACHE_GROUP, entry.getKey(), double.class);
-			double seconds = cached != null && cached > 0 && Double.isFinite(cached)
-				? Math.min(cached, entry.getValue()) : entry.getValue();
-			if ((cached == null || Double.compare(cached, seconds) != 0))
-				configManager.setRSProfileConfiguration(TFA_CACHE_GROUP, entry.getKey(), seconds);
-			best.put(entry.getKey(), seconds);
-		}
-		if (config.autoSync()) syncPbs(best);
-	}
-
-	/** Turns an Adventure Log heading/descriptor into the same key as board capture. */
+	/**
+	 * Turns a heading ("Theatre of Blood") and a raw descriptor ("Room time -
+	 * (Team size: 3 player)") into a clean, unambiguous sync key like
+	 * "Theatre of Blood - Fastest Room (3 player)". Bare "kill"/"run" (no
+	 * team size, single-stat bosses) just use the heading as-is.
+	 */
 	static String buildKey(String heading, String descriptor)
 	{
 		String normalizedHeading = canonicalBossKey(heading).replaceFirst("(?i)^the fractured archive", "Fractured Archive");
@@ -1874,8 +2197,7 @@ public class PbTrackerPlugin extends Plugin
 			.replaceAll("[()]", "")
 			.trim();
 
-		String key = normalizedHeading + " - " + label + (detail.isEmpty() ? "" : " (" + detail + ")");
-		return key;
+		return normalizedHeading + " - " + label + (detail.isEmpty() ? "" : " (" + detail + ")");
 	}
 
 	private static Double parseTimeString(String timeString)
@@ -1901,6 +2223,12 @@ public class PbTrackerPlugin extends Plugin
 
 	private void syncAll(boolean force)
 	{
+		if (walkthroughMode())
+		{
+			// A clean walkthrough must never repopulate from RuneLite's caches.
+			if (force) syncChecklistCaptures();
+			return;
+		}
 		String profileKey = configManager.getRSProfileKey();
 		if (profileKey == null)
 		{
@@ -1931,29 +2259,43 @@ public class PbTrackerPlugin extends Plugin
 			String key = entry.getKey();
 			// A leaked Doom delve time stays in RuneLite's config until the next
 			// real kill of that boss, so filter it here as well as live.
-			if (shouldSyncRawPersonalBest(key) && !delveChatCapture.isLikelyDelveLeak(hash, key, entry.getValue()))
+			if (!shouldSyncRawPersonalBest(key))
+			{
+				continue;
+			}
+			if (delveChatCapture.isLikelyDelveLeak(hash, key, entry.getValue()))
+			{
+				skippedPbs.add(canonicalBossKey(key), entry.getValue(), "delve_leak");
+			}
+			else if (delveChatCapture.isKnownPhaseLeak(hash, entry.getValue()))
+			{
+				skippedPbs.add(canonicalBossKey(key), entry.getValue(), "phase_leak");
+			}
+			else
 			{
 				pbs.put(canonicalBossKey(key), entry.getValue());
 			}
 		}
 
 		String unsyncedNote = buildUnsyncedDuplicatesNote(raw);
-		// Captures are scoped to the current RuneLite account profile.
+		// Persisted scoreboard captures are per-RS-profile, included in manual/login bulk sync.
 		for (String key : configManager.getRSProfileConfigurationKeys(TFA_CACHE_GROUP, profileKey, ""))
 		{
 			Double seconds = configManager.getRSProfileConfiguration(TFA_CACHE_GROUP, key, double.class);
 			if (TrackedBosses.isTracked(key) && seconds != null && seconds > 0 && Double.isFinite(seconds)) pbs.put(key, seconds);
 		}
 
+		Map<SyncChecklist.Source, Map<String, Double>> captured = checklistScopeActive == null ? Map.of()
+			: new LinkedHashMap<>(checklistCaptures.getOrDefault(checklistScopeActive, Map.of()));
+		for (Map<String, Double> values : captured.values()) pbs.putAll(values);
 		if (pbs.isEmpty())
 		{
-			setStatus(unsyncedNote != null
-				? "No personal bests found yet. " + unsyncedNote
-				: "No personal bests found yet - go kill something!");
+			setStatus(unsyncedNote != null ? "No personal bests found yet. " + unsyncedNote : "No personal bests found yet - open your Adventure Log or a scoreboard.");
 			return;
 		}
-
-		syncPbs(pbs, unsyncedNote, force, "Syncing " + pbs.size() + " PB(s)...");
+		SyncChecklistTracker.Ticket ticket = captured.isEmpty() ? null : checklistTracker.capture(checklistScopeActive, captured);
+		if (ticket != null) refreshChecklist(ticket.scope);
+		syncPbs(pbs, unsyncedNote, force, "Syncing " + pbs.size() + " PB(s)...", ticket);
 	}
 
 	/**
@@ -2099,16 +2441,230 @@ public class PbTrackerPlugin extends Plugin
 		syncPbs(pbs, null, false, null);
 	}
 
+	private void refreshChecklist(String scope)
+	{
+		if (scope == null || checklistTracker == null || sidePanel == null) return;
+		javax.swing.SwingUtilities.invokeLater(() ->
+		{
+			if (scope.equals(checklistScopeActive) && sidePanel != null)
+			{
+				sidePanel.setRequirements(checklistRequirements, checklistConstruction, checklistAccountReady);
+				sidePanel.setPreciseTiming(preciseTimingEnabled);
+				// Read the newest state on the EDT so an older queued update
+				// cannot replace a newer green confirmation with stale pending UI.
+				sidePanel.setSyncChecklist(checklistTracker.entries(scope), true);
+			}
+		});
+	}
+
+	private void checkPreciseTiming()
+	{
+		if (checklistRequirementWarmup > 0 || client.getGameState() != GameState.LOGGED_IN
+			|| checklistScopeActive == null || configManager.getRSProfileKey() == null) return;
+		// Observe only. The player, not the plugin, enables their game setting.
+		int setting = client.getVarbitValue(PreciseTimingReminder.VARBIT);
+		Boolean enabled = setting == 0 ? Boolean.FALSE : setting == 1 ? Boolean.TRUE : null;
+		if (!java.util.Objects.equals(preciseTimingEnabled, enabled))
+		{
+			preciseTimingEnabled = enabled;
+			refreshChecklist(checklistScopeActive);
+		}
+		if (preciseTimingReminder.shouldWarn(checklistScopeActive, enabled))
+		{
+			String message = new ChatMessageBuilder().append(PbTrackerTheme.GOLD_LIGHT, PreciseTimingReminder.CHAT).build();
+			client.addChatMessage(ChatMessageType.GAMEMESSAGE, "", message, "");
+		}
+	}
+
+	private void checkAccountRequirements()
+	{
+		if (checklistRequirementWarmup > 0 || client.getGameState() != GameState.LOGGED_IN || checklistScopeActive == null) return;
+		int construction = client.getRealSkillLevel(Skill.CONSTRUCTION);
+		if (construction <= 0) return;
+		boolean specialWorld = client.getWorldType().stream().anyMatch(type -> type == WorldType.SEASONAL
+			|| type == WorldType.DEADMAN || type == WorldType.BETA_WORLD || type == WorldType.TOURNAMENT_WORLD);
+		Map<Quest, QuestState> quests = new java.util.EnumMap<>(Quest.class);
+		if (!specialWorld)
+		{
+			for (Quest quest : List.of(Quest.PRIEST_IN_PERIL, Quest.BENEATH_CURSED_SANDS,
+				Quest.WHILE_GUTHIX_SLEEPS, Quest.THE_FINAL_DAWN, Quest.DESERT_TREASURE_II__THE_FALLEN_EMPIRE))
+			{
+				try { quests.put(quest, quest.getState(client)); }
+				catch (RuntimeException ex) { log.debug("Quest requirement not available yet: {}", quest); }
+			}
+		}
+		Map<SyncChecklist.Source, SyncRequirements.Status> requirements = SyncRequirements.evaluate(construction, quests, specialWorld);
+		if (!requirements.equals(checklistRequirements) || construction != checklistConstruction || !checklistAccountReady)
+		{
+			checklistRequirements = requirements;
+			checklistConstruction = construction;
+			checklistAccountReady = true;
+			refreshChecklist(checklistScopeActive);
+		}
+	}
+
+	private void noteEmptyChecklistSource(SyncChecklist.Source source)
+	{
+		String scope = checklistScopeActive;
+		if (scope == null || checklistTracker == null) return;
+		checklistTracker.noRecords(scope, source);
+		Map<SyncChecklist.Source, Map<String, Double>> captures = checklistCaptures.get(scope);
+		if (captures != null) captures.remove(source);
+		refreshChecklist(scope);
+	}
+
+	private void noteUnreadChecklistSource(SyncChecklist.Source source, String message)
+	{
+		String scope = checklistScopeActive;
+		if (scope == null || checklistTracker == null) return;
+		checklistTracker.unread(scope, source, message);
+		Map<SyncChecklist.Source, Map<String, Double>> captures = checklistCaptures.get(scope);
+		if (captures != null) captures.remove(source);
+		refreshChecklist(scope);
+	}
+
+	private void syncCapturedSource(SyncChecklist.Source source, Map<String, Double> pbs)
+	{
+		String scope = checklistScopeActive;
+		if (scope == null || checklistTracker == null || client.getGameState() != GameState.LOGGED_IN) return;
+		Map<SyncChecklist.Source, Map<String, Double>> records = SyncChecklistTracker.sourcesFor(source, pbs);
+		if (records.isEmpty() || records.values().stream().allMatch(Map::isEmpty)) { noteEmptyChecklistSource(source); return; }
+		Map<SyncChecklist.Source, Map<String, Double>> captures = checklistCaptures.computeIfAbsent(scope, key -> new java.util.concurrent.ConcurrentHashMap<>());
+		if (source == SyncChecklist.Source.ADVENTURE_LOG)
+		{
+			for (SyncChecklist.Source raid : List.of(SyncChecklist.Source.COX, SyncChecklist.Source.TOB, SyncChecklist.Source.TOA))
+			{
+				captures.remove(raid);
+			}
+		}
+		captures.putAll(records);
+		SyncChecklistTracker.Ticket ticket = checklistTracker.capture(scope, records);
+		if (ticket == null) return;
+		refreshChecklist(scope);
+		if (!config.autoSync())
+		{
+			checklistFailed(ticket, "Records read - use Sync all PBs now.");
+			return;
+		}
+		submitChecklistTicket(ticket);
+	}
+
+	private void syncChecklistCaptures()
+	{
+		String scope = checklistScopeActive;
+		Map<SyncChecklist.Source, Map<String, Double>> captured = scope == null ? Map.of()
+			: new LinkedHashMap<>(checklistCaptures.getOrDefault(scope, Map.of()));
+		if (captured.isEmpty()) { setStatus("Open your Adventure Log or a scoreboard first. Cached login uploads are off in this local walkthrough."); return; }
+		SyncChecklistTracker.Ticket ticket = checklistTracker.capture(scope, captured);
+		if (ticket != null) { refreshChecklist(scope); submitChecklistTicket(ticket); }
+	}
+
+	private void submitChecklistTicket(SyncChecklistTracker.Ticket ticket)
+	{
+		Map<String, Double> payload = new LinkedHashMap<>();
+		for (Map<String, Double> values : ticket.records.values()) payload.putAll(values);
+		// Opening a source is an explicit refresh, even if its PB is unchanged.
+		syncPbs(payload, null, true, "Syncing records read from the open source...", ticket);
+	}
+
+	private void checklistFailed(SyncChecklistTracker.Ticket ticket, String message)
+	{
+		if (ticket == null) return;
+		checklistTracker.fail(ticket, message);
+		refreshChecklist(ticket.scope);
+	}
+
+	private void verifyChecklistSync(SyncChecklistTracker.Ticket ticket, SyncClient.SyncResponseDto outcome, String capturedBackend)
+	{
+		if (ticket == null) return;
+		final SyncChecklistTracker tracker = checklistTracker;
+		final long generation = tracker.generation();
+		if (!Boolean.TRUE.equals(outcome.ok) || outcome.playerId == null || outcome.playerId <= 0
+			|| outcome.received == null || outcome.received <= 0)
+		{
+			checklistFailed(ticket, "Server confirmation missing - reopen the source to retry.");
+			return;
+		}
+		executor.execute(() ->
+		{
+			SyncClient.PlayerLookupResult lookup = syncClient.lookupPlayerById(outcome.playerId, capturedBackend);
+			if (lookup.kind != SyncClient.LookupKind.FOUND || lookup.player == null
+				|| !outcome.playerId.equals(lookup.player.id) || lookup.player.pbs == null)
+			{
+				checklistFailed(ticket, "Could not verify saved records - reopen the source to retry.");
+				return;
+			}
+			Map<SyncChecklist.Source, Integer> confirmed;
+			synchronized (tracker)
+			{
+				if (tracker != checklistTracker || generation != tracker.generation()
+					|| !ticket.scope.equals(checklistScopeActive)) return;
+				confirmed = tracker.confirm(ticket, lookup.player.pbs, System.currentTimeMillis());
+			}
+			refreshChecklist(ticket.scope);
+			if (ticket.scope.equals(checklistScopeActive)) refreshBossList();
+			String message = SyncChecklistFeedback.success(confirmed, Boolean.getBoolean("pbtracker.localTest"));
+			if (message != null) clientThread.invokeLater(() ->
+			{
+				synchronized (tracker)
+				{
+				// Drop late feedback after logout, account switch or endpoint change.
+				if (tracker == checklistTracker && generation == tracker.generation()
+					&& client.getGameState() == GameState.LOGGED_IN && ticket.scope.equals(checklistScopeActive)
+					&& ticket.scope.equals(checklistScope(String.valueOf(client.getAccountHash()))))
+				{
+					String text = new ChatMessageBuilder().append(new Color(100, 220, 130), message).build();
+					client.addChatMessage(ChatMessageType.GAMEMESSAGE, "", text, "");
+				}
+				}
+			});
+		});
+	}
+
 	private void syncPbs(Map<String, Double> pbs, String statusNote, boolean force, String startedStatus)
 	{
-		if (pbs.isEmpty() || client.getLocalPlayer() == null || client.getLocalPlayer().getName() == null)
+		syncPbs(pbs, statusNote, force, startedStatus, null);
+	}
+
+	private void syncPbs(Map<String, Double> pbs, String statusNote, boolean force, String startedStatus, SyncChecklistTracker.Ticket checklistTicket)
+	{
+		Map<String, Double> reasonable = new HashMap<>();
+		for (Map.Entry<String, Double> entry : pbs.entrySet())
 		{
+			if (TrackedBosses.isReasonableTime(entry.getKey(), entry.getValue()))
+			{
+				reasonable.put(entry.getKey(), entry.getValue());
+			}
+			else
+			{
+				log.debug("Skipping impossible {} PB {}s", entry.getKey(), entry.getValue());
+				skippedPbs.add(entry.getKey(), entry.getValue(), "below_floor");
+			}
+		}
+		pbs = reasonable;
+		if (client.getLocalPlayer() == null || client.getLocalPlayer().getName() == null)
+		{
+			checklistFailed(checklistTicket, "Not logged in - reopen the source after login.");
 			return;
 		}
 
 		// Player.getName() keeps chat icon tags (e.g. <img=2>); the site stores the plain RSN.
 		String name = Text.sanitize(client.getLocalPlayer().getName());
 		String hash = accountHash != null ? accountHash : String.valueOf(client.getAccountHash());
+		String capturedBackend = syncClient.apiBaseUrl();
+		if (checklistTicket != null && (!hash.equals(String.valueOf(client.getAccountHash()))
+			|| !checklistTicket.scope.equals(checklistScope(hash, capturedBackend))
+			|| !checklistTicket.scope.equals(checklistScopeActive)))
+		{
+			checklistFailed(checklistTicket, "Account or server changed - reopen this source to sync it.");
+			return;
+		}
+		if (pbs.isEmpty())
+		{
+			sendSkippedOnly(hash, name);
+			checklistFailed(checklistTicket, "No valid PBs after sync guards - reopen the source.");
+			return;
+		}
 		String suffix = statusNote != null ? " " + statusNote : "";
 		String fingerprint = usesAutomaticSyncGuards(force) ? buildSyncFingerprint(hash, pbs) : null;
 		// Always computed (even when force=true) so the successful-response
@@ -2119,6 +2675,7 @@ public class PbTrackerPlugin extends Plugin
 
 		if (fingerprint != null && !automaticSyncDeduplicator.tryStart(fingerprint, System.currentTimeMillis()))
 		{
+			checklistFailed(checklistTicket, "Sync already pending - reopen this source to retry.");
 			log.debug("Suppressing duplicate automatic PB sync for {} PB(s)", pbs.size());
 			return;
 		}
@@ -2128,6 +2685,7 @@ public class PbTrackerPlugin extends Plugin
 				installRecoveryCircuitBreaker.beginAutomaticAttempt(hash, System.currentTimeMillis());
 			if (!decision.allowed)
 			{
+				checklistFailed(checklistTicket, "Sync delayed by install recovery - reopen this source later.");
 				// The deduplicator claimed this payload before the recovery gate
 				// was checked. Release it as unsuccessful so a later permitted
 				// recovery probe is never mistaken for an in-flight/successful send.
@@ -2144,6 +2702,7 @@ public class PbTrackerPlugin extends Plugin
 		}
 		if (persistentSyncCoordinator.shouldSkip(force, hash, persistedFingerprint))
 		{
+			checklistFailed(checklistTicket, "Unchanged cached sync - reopen the source for a fresh confirmation.");
 			log.debug("Skipping automatic PB sync for {} PB(s): unchanged since last successful sync", pbs.size());
 			if (fingerprint != null)
 			{
@@ -2152,6 +2711,7 @@ public class PbTrackerPlugin extends Plugin
 				scheduleRecoveryRetry(hash);
 			}
 			setStatusIfCurrent(hash, "No PB changes since last successful sync" + suffix);
+			sendSkippedOnly(hash, name);
 			return;
 		}
 		if (startedStatus != null)
@@ -2161,11 +2721,12 @@ public class PbTrackerPlugin extends Plugin
 
 		try
 		{
-			syncClient.sync(hash, name, pbs, installSecret, new Callback()
+			syncClient.syncAt(capturedBackend, hash, name, pbs, skippedPbs.drain(), installSecret, new Callback()
 			{
 				@Override
 				public void onFailure(Call call, IOException e)
 				{
+					checklistFailed(checklistTicket, "Sync failed - reopen the source to retry.");
 					persistentSyncCoordinator.complete(
 						false, hash, accountHash, persistedFingerprint, null);
 					if (fingerprint != null)
@@ -2190,6 +2751,7 @@ public class PbTrackerPlugin extends Plugin
 							recoveryRetryCoordinator.clear(hash);
 							setStatusIfCurrent(hash, "Last updated: " + TIMESTAMP_FORMAT.format(LocalDateTime.now()) + suffix);
 							SyncClient.SyncResponseDto outcome = syncClient.parseSyncResponse(response);
+							verifyChecklistSync(checklistTicket, outcome, capturedBackend);
 							if (persistentSyncCoordinator.complete(
 								true, hash, accountHash, persistedFingerprint, outcome))
 							{
@@ -2201,6 +2763,7 @@ public class PbTrackerPlugin extends Plugin
 						}
 						else if (response.code() == 409)
 						{
+							checklistFailed(checklistTicket, "Install recovery required - check plugin sync status.");
 							persistentSyncCoordinator.complete(
 								false, hash, accountHash, persistedFingerprint, null);
 							// A credential mismatch starts or advances install recovery.
@@ -2215,6 +2778,7 @@ public class PbTrackerPlugin extends Plugin
 						}
 						else
 						{
+							checklistFailed(checklistTicket, "Server error " + response.code() + " - reopen the source to retry.");
 							persistentSyncCoordinator.complete(
 								false, hash, accountHash, persistedFingerprint, null);
 							if (fingerprint != null)
@@ -2238,6 +2802,7 @@ public class PbTrackerPlugin extends Plugin
 		}
 		catch (RuntimeException ex)
 		{
+			checklistFailed(checklistTicket, "Sync could not start - reopen the source to retry.");
 			persistentSyncCoordinator.complete(
 				false, hash, accountHash, persistedFingerprint, null);
 			if (fingerprint != null)
@@ -2248,6 +2813,33 @@ public class PbTrackerPlugin extends Plugin
 			}
 			throw ex;
 		}
+	}
+
+	/**
+	 * Reports pending skipped PBs on their own when no PB sync is going out.
+	 * Best-effort diagnostics: never while install recovery is blocking syncs,
+	 * no status text, and failures are dropped.
+	 */
+	private void sendSkippedOnly(String hash, String name)
+	{
+		if (skippedPbs.isEmpty() || !config.autoSync() || !installRecoveryCircuitBreaker.isClear(hash))
+		{
+			return;
+		}
+		syncClient.sync(hash, name, Map.of(), skippedPbs.drain(), installSecret, new Callback()
+		{
+			@Override
+			public void onFailure(Call call, IOException e)
+			{
+				log.debug("Skipped-PB report failed", e);
+			}
+
+			@Override
+			public void onResponse(Call call, Response response)
+			{
+				response.close();
+			}
+		});
 	}
 
 	static boolean usesAutomaticSyncGuards(boolean force)

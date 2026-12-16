@@ -39,4 +39,15 @@ public class TrackedBossesTest
 		assertFalse(TrackedBosses.isTracked("fragment of seren"));
 		assertFalse(TrackedBosses.isTracked(null));
 	}
+
+	@Test
+	public void rejectsTimesUnderTheBackendFloors()
+	{
+		assertFalse(TrackedBosses.isReasonableTime("Yama", 28.8));
+		assertFalse(TrackedBosses.isReasonableTime("phosani's nightmare", 47.4));
+		assertTrue(TrackedBosses.isReasonableTime("Yama", 141.0));
+		assertTrue(TrackedBosses.isReasonableTime("The Whisperer", 80.0));
+		assertFalse(TrackedBosses.isReasonableTime("The Whisperer", 29.0));
+		assertTrue(TrackedBosses.isReasonableTime("zulrah", 1.0));
+	}
 }

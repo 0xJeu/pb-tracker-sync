@@ -32,6 +32,7 @@ final class TfaScoreboard
 		{
 			SECTIONS.put(section.toLowerCase(Locale.ROOT), section);
 		}
+		SECTIONS.put("dreadnoth", "Dreadnoth the Jellied");
 	}
 
 	static final class Cell
@@ -57,7 +58,8 @@ final class TfaScoreboard
 		if (widget == null || !seen.add(widget) || widget.isHidden()) return;
 		String text = widget.getText();
 		Rectangle bounds = widget.getBounds();
-		if (text != null && !text.isBlank() && bounds.width > 0 && bounds.height > 0)
+		if (text != null && !text.isBlank() && bounds != null
+			&& bounds.x >= 0 && bounds.y >= 0 && bounds.width > 0 && bounds.height > 0)
 		{
 			cells.add(new Cell(text, bounds));
 		}
@@ -72,10 +74,53 @@ final class TfaScoreboard
 		return Math.abs(a.bounds.getCenterY() - b.bounds.getCenterY()) <= Math.max(3, Math.min(a.bounds.height, b.bounds.height) / 2.0);
 	}
 
+	/** Parse only structurally isolated tables, never a flattened multi-table coordinate space.
+	 * A unique-header subtree is consumed once, including when its records are invalid.
+	 */
+	static Map<String, Double> parseTables(Widget root)
+	{
+		Map<String, Double> result = new LinkedHashMap<>();
+		java.util.Set<String> duplicates = new java.util.HashSet<>();
+		parseTables(root, result, duplicates,
+			java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
+		return result;
+	}
+
+	private static void parseTables(Widget root, Map<String, Double> result,
+		java.util.Set<String> duplicates, java.util.Set<Widget> seen)
+	{
+		if (root == null || !seen.add(root) || root.isHidden()) return;
+		List<Cell> table = cells(root);
+		long headers = table.stream().filter(c -> c.text.equalsIgnoreCase("Personal")).count();
+		if (headers == 1)
+		{
+			for (Map.Entry<String, Double> entry : parse(table).entrySet())
+			{
+				String key = entry.getKey();
+				if (duplicates.contains(key)) continue;
+				if (result.containsKey(key))
+				{
+					result.remove(key);
+					duplicates.add(key);
+				}
+				else result.put(key, entry.getValue());
+			}
+			return;
+		}
+		if (headers == 0) return;
+		for (Widget[] children : new Widget[][] {root.getChildren(), root.getDynamicChildren(), root.getStaticChildren()})
+		{
+			if (children != null) for (Widget child : children) parseTables(child, result, duplicates, seen);
+		}
+	}
+
 	static Map<String, Double> parse(List<Cell> cells)
 	{
 		Map<String, Double> result = new LinkedHashMap<>();
-		if (cells.stream().anyMatch(c -> c.text.toLowerCase(Locale.ROOT).contains("practice"))) return result;
+		cells = new ArrayList<>(cells);
+		cells.removeIf(c -> c.bounds.x < 0 || c.bounds.y < 0 || c.bounds.width <= 0 || c.bounds.height <= 0);
+		if (cells.stream().anyMatch(c -> c.text.toLowerCase(Locale.ROOT).contains("practice")
+			&& !c.text.equalsIgnoreCase("Completions (Practice)"))) return result;
 		List<Cell> personalHeaders = new ArrayList<>();
 		for (Cell c : cells) if (c.text.equalsIgnoreCase("Personal")) personalHeaders.add(c);
 		if (personalHeaders.size() != 1) return result;
@@ -85,7 +130,11 @@ final class TfaScoreboard
 		for (Cell c : cells)
 		{
 			if (!sameRow(c, personal)) continue;
-			if (c.text.equalsIgnoreCase("Global") && c.bounds.getCenterX() > personal.bounds.getCenterX()) global = c;
+			if (c.text.equalsIgnoreCase("Global") && c.bounds.getCenterX() > personal.bounds.getCenterX())
+			{
+				if (global != null) return result;
+				global = c;
+			}
 			String candidate = SECTIONS.get(c.text.toLowerCase(Locale.ROOT));
 			if (candidate != null && c.bounds.getCenterX() < personal.bounds.getCenterX())
 			{

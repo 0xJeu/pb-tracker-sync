@@ -9,6 +9,66 @@ import static org.junit.Assert.*;
 
 public class TfaScoreboardTest
 {
+	private net.runelite.api.widgets.Widget widget(String text, Rectangle bounds,
+		net.runelite.api.widgets.Widget... children)
+	{
+		return (net.runelite.api.widgets.Widget) java.lang.reflect.Proxy.newProxyInstance(
+			getClass().getClassLoader(), new Class<?>[]{net.runelite.api.widgets.Widget.class},
+			(proxy, method, args) -> {
+				switch (method.getName())
+				{
+					case "getText": return text;
+					case "getBounds": return bounds;
+					case "isHidden": return false;
+					case "getChildren": case "getDynamicChildren": case "getStaticChildren": return children;
+					case "equals": return proxy == args[0];
+					case "hashCode": return System.identityHashCode(proxy);
+					default: throw new UnsupportedOperationException(method.getName());
+				}
+			});
+	}
+
+	private net.runelite.api.widgets.Widget subtree(List<TfaScoreboard.Cell> cells)
+	{
+		return widget(null, new Rectangle(), cells.stream()
+			.map(c -> widget(c.text, c.bounds)).toArray(net.runelite.api.widgets.Widget[]::new));
+	}
+
+	@Test public void isolatedTablesWithOverlappingCoordinatesAndRepeatedChildArrays()
+	{
+		List<TfaScoreboard.Cell> encounter = table("Dreadnoth");
+		encounter.add(cell("Completions (Practice)", 10, 40));
+		net.runelite.api.widgets.Widget overall = subtree(table("Overall"));
+		net.runelite.api.widgets.Widget root = widget(null, new Rectangle(), overall, subtree(encounter));
+		assertEquals(4, TfaScoreboard.parseTables(root).size());
+		assertTrue(TfaScoreboard.parseTables(root).containsKey(
+			"Fractured Archive - Dreadnoth the Jellied - Fastest Overall (1 player)"));
+		assertEquals(2, TfaScoreboard.parseTables(overall).size());
+		assertTrue(TfaScoreboard.parseTables(widget(null, new Rectangle(), overall,
+			subtree(table("Overall")))).isEmpty());
+	}
+
+	@Test public void loggedEncounterGeometryAllowsPracticeCountButNotRoundedTimes()
+	{
+		// client.log: header y=48, practice count y=109, completion y=149,
+		// first team row y=169; offscreen cells retain positive dimensions.
+		List<TfaScoreboard.Cell> cells = new ArrayList<>(List.of(
+			new TfaScoreboard.Cell("Dreadnoth", new Rectangle(81, 48, 127, 19)),
+			new TfaScoreboard.Cell("Personal", new Rectangle(213, 48, 84, 19)),
+			new TfaScoreboard.Cell("Global", new Rectangle(302, 48, 84, 19)),
+			new TfaScoreboard.Cell("Completions (Practice)", new Rectangle(83, 109, 123, 19)),
+			new TfaScoreboard.Cell("Completion Time", new Rectangle(83, 149, 123, 19)),
+			new TfaScoreboard.Cell("2 Player", new Rectangle(83, 189, 123, 19)),
+			new TfaScoreboard.Cell("2:49", new Rectangle(213, 189, 84, 19)),
+			new TfaScoreboard.Cell("Personal", new Rectangle(-1, -1, 84, 19))));
+		assertTrue(TfaScoreboard.parse(cells).isEmpty());
+		cells.set(6, new TfaScoreboard.Cell("2:49.20", new Rectangle(213, 189, 84, 19)));
+		assertEquals(1, TfaScoreboard.parse(cells).size());
+		assertEquals(7, TfaScoreboard.cells(subtree(cells)).size());
+		cells.add(cell("Completion Time (Practice)", 10, 250));
+		assertTrue(TfaScoreboard.parse(cells).isEmpty());
+	}
+
 	private TfaScoreboard.Cell cell(String text, int x, int y)
 	{
 		return new TfaScoreboard.Cell(text, new Rectangle(x, y, 90, 20));

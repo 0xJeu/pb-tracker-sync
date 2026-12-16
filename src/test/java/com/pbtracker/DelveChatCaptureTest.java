@@ -128,4 +128,39 @@ public class DelveChatCaptureTest
 		capture.noteDelveTime(ChatMessageType.PUBLICCHAT, NEW_PB, 1L);
 		assertFalse(capture.isLikelyDelveLeak(1L, "yama", 95.4));
 	}
+
+	@Test
+	public void flagsAMidFightPhaseTimeSavedAtTheEndOfTheFight()
+	{
+		PbTrackerPlugin.DelveChatCapture capture = new PbTrackerPlugin.DelveChatCapture();
+		// Phase line at tick 100; RuneLite saves it as the PB on the kill-count line at tick 300.
+		capture.noteChatPbTime(ChatMessageType.GAMEMESSAGE, "Phase 1 duration: <col=ff0000>0:28.80</col> (new personal best)", 1L, 100);
+		assertTrue(capture.isUnpairedPbLeak(1L, 28.8, 300));
+		// Remembered for the bulk sync path too, as a phase leak rather than a delve one.
+		assertTrue(capture.isKnownPhaseLeak(1L, 28.8));
+		assertFalse(capture.isLikelyDelveLeak(1L, "yama", 28.8));
+	}
+
+	@Test
+	public void keepsARealPbSavedInTheSameTickAsItsLine()
+	{
+		PbTrackerPlugin.DelveChatCapture capture = new PbTrackerPlugin.DelveChatCapture();
+		capture.noteChatPbTime(ChatMessageType.GAMEMESSAGE, "Fight duration: <col=ff0000>2:21.00</col> (new personal best)", 1L, 300);
+		assertFalse(capture.isUnpairedPbLeak(1L, 141.0, 300));
+		capture.noteChatPbTime(ChatMessageType.GAMEMESSAGE, "Fight duration: <col=ff0000>1:02:03.60</col>. Personal best: 1:01:00", 1L, 400);
+		assertFalse(capture.isUnpairedPbLeak(1L, 3660.0, 401));
+		// A time chat never showed, another account, or typed by a player: not a leak.
+		assertFalse(capture.isUnpairedPbLeak(1L, 47.4, 900));
+		assertFalse(capture.isUnpairedPbLeak(2L, 141.0, 900));
+		capture.noteChatPbTime(ChatMessageType.PUBLICCHAT, "duration: 0:47.40 (new personal best)", 1L, 100);
+		assertFalse(capture.isUnpairedPbLeak(1L, 47.4, 900));
+	}
+
+	@Test
+	public void parsesChatTimes()
+	{
+		assertEquals(28.8, PbTrackerPlugin.parseChatTime("0:28.80"), 1e-9);
+		assertEquals(3723.6, PbTrackerPlugin.parseChatTime("1:02:03.6"), 1e-9);
+		assertNull(PbTrackerPlugin.parseChatTime("28.8"));
+	}
 }
