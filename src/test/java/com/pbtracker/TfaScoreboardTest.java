@@ -9,6 +9,35 @@ import static org.junit.Assert.*;
 
 public class TfaScoreboardTest
 {
+	@Test public void loadedRowsDoNotNeedCanvasVisibilityAndBorkKeepsCanonicalKey()
+	{
+		List<TfaScoreboard.Cell> cells = table("Bork");
+		cells.removeIf(c -> c.bounds.y >= 100);
+		for (int size = 1; size <= 8; size++)
+		{
+			int y = 100 + size * 40;
+			cells.add(cell(size + " Player", 10, y));
+			cells.add(cell(size == 8 ? "-" : "2:03.00", 150, y));
+			cells.add(cell("1:00.00", 250, y));
+		}
+		TfaScoreboard.Scan scan = TfaScoreboard.scanTables(subtree(cells));
+		assertEquals(8, scan.rows.get("Bork and the Smorks").size());
+		assertEquals(0.0, scan.rows.get("Bork and the Smorks").get(8), 0.0);
+		assertEquals(7, scan.pbs.size());
+		TfaSyncProgress progress = new TfaSyncProgress();
+		progress.observe("test", scan.rows);
+		List<SyncClient.PbEntryDto> saved = new ArrayList<>();
+		scan.pbs.forEach((key, seconds) -> {
+			SyncClient.PbEntryDto entry = new SyncClient.PbEntryDto();
+			entry.boss = key;
+			entry.timeSeconds = seconds;
+			saved.add(entry);
+		});
+		progress.confirm("test", saved);
+		assertTrue(progress.snapshot("test").sections.stream()
+			.filter(s -> s.name.equals("Bork and the Smorks")).findFirst().get().checked());
+	}
+
 	@Test public void observationDistinguishesDashFromRoundedAndUnknown()
 	{
 		List<TfaScoreboard.Cell> cells = table("Dreadnoth");
@@ -35,7 +64,11 @@ public class TfaScoreboardTest
 				switch (method.getName())
 				{
 					case "getText": return text;
-					case "getBounds": return bounds;
+					case "getBounds": throw new AssertionError("Do not use clipped canvas bounds for loaded rows");
+					case "getRelativeX": return bounds.x;
+					case "getRelativeY": return bounds.y;
+					case "getWidth": return bounds.width;
+					case "getHeight": return bounds.height;
 					case "isHidden": return false;
 					case "getChildren": case "getDynamicChildren": case "getStaticChildren": return children;
 					case "equals": return proxy == args[0];

@@ -449,6 +449,50 @@ public class PbTrackerPlugin extends Plugin
 		return configManager.getConfig(PbTrackerConfig.class);
 	}
 
+	@Subscribe
+	public void onBeforeRender(net.runelite.api.events.BeforeRender event)
+	{
+		if (preciseTimingOverlay == null || tfaProgressOverlay == null) return;
+		java.awt.Font interfaceFont = configManager.getConfig(net.runelite.client.config.RuneLiteConfig.class).interfaceFont().getFont();
+		preciseTimingOverlay.guideFont = interfaceFont;
+		tfaProgressOverlay.guideFont = interfaceFont;
+		java.util.List<java.awt.Rectangle> blocked = new java.util.ArrayList<>();
+		// Actual modal frames, not their full-canvas root containers.
+		for (int id : new int[] {(979 << 16) | 3, (979 << 16) | 4, (134 << 16) | 14})
+		{
+			Widget widget = client.getWidget(id);
+			if (widget != null && !widget.isHidden())
+			{
+				java.awt.Rectangle bounds = widget.getBounds();
+				if (bounds != null && bounds.width > 0 && bounds.height > 0) blocked.add(bounds);
+			}
+		}
+		preciseTimingOverlay.placementVisible = positionGuide(preciseTimingOverlay, 235, 160, blocked);
+		// Timing instructions take priority while precise timing is disabled.
+		tfaProgressOverlay.placementVisible = !Boolean.FALSE.equals(preciseTimingEnabled)
+			&& positionGuide(tfaProgressOverlay, 235, 300, blocked);
+	}
+
+	private boolean isTfaBoardVisible()
+	{
+		Widget table = client.getWidget(TfaScoreboard.TABLES);
+		return client.getGameState() == GameState.LOGGED_IN && table != null && !table.isHidden();
+	}
+
+	private boolean positionGuide(net.runelite.client.ui.overlay.Overlay overlay, int width, int height,
+		java.util.List<java.awt.Rectangle> blocked)
+	{
+		// RuneLite's saved Alt-drag choice overrides our adaptive default.
+		if (overlay.getPreferredLocation() != null || overlay.getPreferredPosition() != null) return true;
+		java.awt.Dimension size = overlay.getBounds().getSize();
+		if (size.width <= 0 || size.height <= 0) size = new java.awt.Dimension(width, height);
+		java.awt.Point location = GuidePlacement.locate(
+			new java.awt.Dimension(client.getCanvasWidth(), client.getCanvasHeight()), size, blocked);
+		if (location == null) return false;
+		overlay.getBounds().setLocation(location);
+		return true;
+	}
+
 	@Override
 	protected void startUp()
 	{
@@ -463,9 +507,14 @@ public class PbTrackerPlugin extends Plugin
 		preciseTimingOverlay = new PreciseTimingOverlay(() -> checklistScopeActive != null
 			&& Boolean.FALSE.equals(preciseTimingEnabled) && client.getGameState() == GameState.LOGGED_IN);
 		overlayManager.add(preciseTimingOverlay);
-		tfaProgressOverlay = new TfaProgressOverlay(() -> tfaBoardOpen && checklistScopeActive != null,
+		tfaProgressOverlay = new TfaProgressOverlay(() -> isTfaBoardVisible() && checklistScopeActive != null,
 			() -> tfaProgress.snapshot(checklistScopeActive));
 		overlayManager.add(tfaProgressOverlay);
+		if (Boolean.getBoolean("pbtracker.localTest") && Boolean.getBoolean("pbtracker.resetGuidePositions"))
+		{
+			overlayManager.resetOverlay(preciseTimingOverlay);
+			overlayManager.resetOverlay(tfaProgressOverlay);
+		}
 		checklistTracker = new SyncChecklistTracker(new PersistedFingerprintStore.ConfigStore()
 		{
 			public String get(String key) { return configManager.getConfiguration("pbtrackerChecklist", key); }

@@ -61,6 +61,7 @@ tasks.register('runWalkthrough', JavaExec) {
     systemProperty 'pbtracker.localTest', 'true'
     systemProperty 'pbtracker.checklistWalkthrough', 'true'
     systemProperty 'pbtracker.checklistSession', Long.toString(System.currentTimeMillis())
+    systemProperty 'pbtracker.resetGuidePositions', providers.gradleProperty('resetGuidePositions').getOrElse('false')
     jvmArgs "-ea", "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED"
     args "--developer-mode", "--debug"
 }

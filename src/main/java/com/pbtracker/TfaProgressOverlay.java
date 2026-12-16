@@ -16,17 +16,21 @@ final class TfaProgressOverlay extends OverlayPanel
 {
 	private final BooleanSupplier visible;
 	private final Supplier<TfaSyncProgress.Snapshot> progress;
+	boolean placementVisible = true;
+	java.awt.Font guideFont = net.runelite.client.ui.FontManager.getRunescapeFont();
 
 	TfaProgressOverlay(BooleanSupplier visible, Supplier<TfaSyncProgress.Snapshot> progress)
 	{
 		this.visible = visible;
 		this.progress = progress;
-		setPosition(OverlayPosition.TOP_LEFT);
+		setPosition(OverlayPosition.DYNAMIC);
+		setMovable(true);
+		setResizable(false);
 		setLayer(OverlayLayer.ABOVE_WIDGETS);
 		setDynamicFont(false);
 		setClearChildren(false);
-		setPreferredSize(new Dimension(270, 0));
-		panelComponent.setPreferredSize(new Dimension(270, 0));
+		setPreferredSize(new Dimension(235, 0));
+		panelComponent.setPreferredSize(new Dimension(235, 0));
 		panelComponent.setBackgroundColor(PbTrackerTheme.PANEL);
 	}
 
@@ -45,8 +49,9 @@ final class TfaProgressOverlay extends OverlayPanel
 
 	@Override public Dimension render(Graphics2D graphics)
 	{
+		graphics.setFont(guideFont);
 		panelComponent.getChildren().clear();
-		TfaSyncProgress.Snapshot snapshot = visible.getAsBoolean() ? progress.get() : null;
+		TfaSyncProgress.Snapshot snapshot = placementVisible && visible.getAsBoolean() ? progress.get() : null;
 		if (snapshot == null)
 		{
 			panelComponent.getBounds().setSize(0, 0);
@@ -55,7 +60,7 @@ final class TfaProgressOverlay extends OverlayPanel
 		panelComponent.getChildren().add(TitleComponent.builder().text("TFA sync: " + snapshot.checkedCount + " of 9 checked")
 			.color(snapshot.complete() ? SyncChecklistPanel.SYNCED : PbTrackerTheme.GOLD_LIGHT).build());
 		line("Open each encounter tab yourself.");
-		line("Scroll to show all 8 team sizes.");
+		line("Loaded sizes are read automatically.");
 		line("Wait for saved times to be verified.");
 		for (TfaSyncProgress.Section section : snapshot.sections)
 		{

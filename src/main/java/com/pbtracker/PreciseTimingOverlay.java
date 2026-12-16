@@ -13,11 +13,16 @@ import net.runelite.client.ui.overlay.components.TitleComponent;
 final class PreciseTimingOverlay extends OverlayPanel
 {
 	private final BooleanSupplier shouldShow;
+	boolean placementVisible = true;
+	java.awt.Font guideFont = net.runelite.client.ui.FontManager.getRunescapeFont();
 
 	PreciseTimingOverlay(BooleanSupplier shouldShow)
 	{
 		this.shouldShow = Objects.requireNonNull(shouldShow);
-		setPosition(OverlayPosition.TOP_LEFT);
+		setPosition(OverlayPosition.DYNAMIC);
+		setMovable(true);
+		setResizable(false);
+		setLayer(net.runelite.client.ui.overlay.OverlayLayer.ABOVE_WIDGETS);
 		setDynamicFont(false);
 		setClearChildren(false);
 		setPreferredSize(new Dimension(235, 0));
@@ -28,8 +33,9 @@ final class PreciseTimingOverlay extends OverlayPanel
 	@Override
 	public Dimension render(Graphics2D graphics)
 	{
+		graphics.setFont(guideFont);
 		panelComponent.getChildren().clear();
-		if (!shouldShow.getAsBoolean())
+		if (!placementVisible || !shouldShow.getAsBoolean())
 		{
 			panelComponent.getBounds().setSize(0, 0);
 			return null;
@@ -38,7 +44,7 @@ final class PreciseTimingOverlay extends OverlayPanel
 			.text("Enable precise timing").color(PbTrackerTheme.GOLD_LIGHT).build());
 		line("PB Tracker needs exact scoreboard times.");
 		line("1. Settings (Game settings) > All Settings");
-		line("2. Search \"precise\"; enable the option.");
+		line("2. Search \"precise\"; turn on \"Enable precise timing\".");
 		line("3. Reopen your scoreboard.");
 		// RuneLite sizes the panel background using the previous render's child
 		// dimensions. Measure with an empty clip so its very first frame is sized

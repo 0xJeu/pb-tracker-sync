@@ -39,9 +39,11 @@ public class TfaProgressOverlayTest
 		Graphics2D graphics = image.createGraphics();
 		try
 		{
-			graphics.setFont(FontManager.getRunescapeFont());
+			graphics.setFont(new java.awt.Font("SansSerif", java.awt.Font.PLAIN, 11));
 			Dimension size = overlay.render(graphics);
-			assertTrue(size.width >= 260 && size.width <= 280);
+			assertEquals(FontManager.getRunescapeFont(), graphics.getFont());
+			assertFalse(overlay.isResizable());
+			assertTrue(size.width >= 230 && size.width <= 245);
 			assertTrue(size.height > 100 && size.height < 340);
 			assertEquals(OverlayLayer.ABOVE_WIDGETS, overlay.getLayer());
 			assertEquals(2, progress.snapshot("local").checkedCount);

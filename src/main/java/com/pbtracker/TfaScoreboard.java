@@ -35,6 +35,7 @@ final class TfaScoreboard
 			SECTIONS.put(section.toLowerCase(Locale.ROOT), section);
 		}
 		SECTIONS.put("dreadnoth", "Dreadnoth the Jellied");
+		SECTIONS.put("bork", "Bork and the Smorks");
 	}
 
 	static final class Cell
@@ -51,15 +52,20 @@ final class TfaScoreboard
 	static List<Cell> cells(Widget root)
 	{
 		List<Cell> result = new ArrayList<>();
-		collect(root, result, java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
+		collect(root, result, java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()), 0, 0);
 		return result;
 	}
 
-	private static void collect(Widget widget, List<Cell> cells, java.util.Set<Widget> seen)
+	private static void collect(Widget widget, List<Cell> cells, java.util.Set<Widget> seen, int parentX, int parentY)
 	{
 		if (widget == null || !seen.add(widget) || widget.isHidden()) return;
 		String text = widget.getText();
-		Rectangle bounds = widget.getBounds();
+		// Read loaded table content in layout coordinates, not clipped canvas bounds.
+		// Ignore scroll offsets: scrolling must not change which team rows we read.
+		// Hidden tables remain excluded; no widgets or game actions are modified.
+		int x = parentX + widget.getRelativeX();
+		int y = parentY + widget.getRelativeY();
+		Rectangle bounds = new Rectangle(x, y, widget.getWidth(), widget.getHeight());
 		if (text != null && !text.isBlank() && bounds != null
 			&& bounds.x >= 0 && bounds.y >= 0 && bounds.width > 0 && bounds.height > 0)
 		{
@@ -67,7 +73,7 @@ final class TfaScoreboard
 		}
 		for (Widget[] children : new Widget[][] { widget.getChildren(), widget.getDynamicChildren(), widget.getStaticChildren() })
 		{
-			if (children != null) for (Widget child : children) collect(child, cells, seen);
+			if (children != null) for (Widget child : children) collect(child, cells, seen, x, y);
 		}
 	}
 
