@@ -11,8 +11,8 @@ final class SyncChecklist
 	{
 		ADVENTURE_LOG("adventureLog", "Adventure Log", "Open your own Adventure Log and read the Counters page."),
 		COX("cox", "Chambers of Xeric", "Personal PBs use your own Adventure Log. The outdoor Challenge Mode board is global."),
-		TOB("tob", "Theatre of Blood", "Read the Theatre entrance scoreboard's Personal times, across the difficulty tabs."),
-		TOA("toa", "Tombs of Amascut", "Read the Tombs lobby scoreboard's Personal times, across the difficulty tabs."),
+		TOB("tob", "Theatre of Blood", "Personal PBs use your own Adventure Log."),
+		TOA("toa", "Tombs of Amascut", "Personal PBs use your own Adventure Log."),
 		TFA("tfa", "The Fractured Archive", "Open Alliance records and read the Personal column for each section and team size with your records."),
 		DOOM("doom", "Doom of Mokhaiotl", "Open the Doom scoreboard to read your personal delve times."),
 		DUKE("duke", "Duke Sucellus", "Open Duke's scoreboard. Normal and awakened records are read separately."),

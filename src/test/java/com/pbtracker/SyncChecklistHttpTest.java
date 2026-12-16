@@ -61,7 +61,7 @@ public class SyncChecklistHttpTest
 				public void set(String key, String value) { storage.put(key, value); }
 				public void unset(String key) { storage.remove(key); }
 			});
-			String key = "Fractured Archive - Ocellus - Fastest Overall (8 player)";
+			String key = "Fractured Archive - Ocellus - Fastest Overall (8 players)";
 			Map<String, Double> payload = Map.of(key, 300.6);
 			TfaSyncProgress progress = new TfaSyncProgress();
 			Map<Integer, Double> observation = TfaProgressOverlayTest.emptySizes();

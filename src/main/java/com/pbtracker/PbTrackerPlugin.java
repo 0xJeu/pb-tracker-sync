@@ -342,6 +342,7 @@ public class PbTrackerPlugin extends Plugin
 	private volatile boolean tfaCaptureInvalidated;
 	private String tfaLocalDiagnostic;
 	private Map<String, Double> lastTfaChecklistCapture = Map.of();
+	private final TfaScoreboard.StableReader tfaStableReader = new TfaScoreboard.StableReader();
 	private volatile String checklistScopeActive;
 	private final Map<String, Map<SyncChecklist.Source, Map<String, Double>>> checklistCaptures = new java.util.concurrent.ConcurrentHashMap<>();
 	private SyncChecklistTracker checklistTracker;
@@ -356,8 +357,6 @@ public class PbTrackerPlugin extends Plugin
 	private volatile boolean tfaBoardOpen;
 	private TfaProgressOverlay tfaProgressOverlay;
 	private int checklistRequirementWarmup;
-	private final Map<RaidScoreboard.Board, RaidBoardCaptureGate> raidBoardGates = new java.util.EnumMap<>(RaidScoreboard.Board.class);
-	private final Map<RaidScoreboard.Board, Set<Integer>> emptyRaidModes = new java.util.EnumMap<>(RaidScoreboard.Board.class);
 
 	static boolean walkthroughMode()
 	{
@@ -669,12 +668,11 @@ public class PbTrackerPlugin extends Plugin
 		if (!scope.equals(checklistScopeActive))
 		{
 			lastTfaChecklistCapture = Map.of();
+			tfaStableReader.reset();
 			preciseTimingEnabled = null;
 			checklistRequirements = SyncRequirements.unknown();
 			checklistConstruction = 0;
 			checklistAccountReady = false;
-			emptyRaidModes.clear();
-			raidBoardGates.values().forEach(RaidBoardCaptureGate::reset);
 		}
 		checklistScopeActive = scope;
 		tfaProgressSnapshot = tfaProgress.snapshot(scope);
@@ -1265,10 +1263,10 @@ public class PbTrackerPlugin extends Plugin
 
 	private static boolean parenMatchesSize(String paren, String sizeArg)
 	{
-		if ("solo".equals(sizeArg))
-		{
-			return paren.equals("solo") || paren.startsWith("solo ") || paren.equals("1 player");
-		}
+		boolean solo = paren.equals("solo") || paren.startsWith("solo ") || paren.equals("1 player");
+		if ("solo".equals(sizeArg)) return solo;
+		// "1" also finds "(solo)"-labelled records (CoX, Nightmare, TFA).
+		if ("1".equals(sizeArg) && solo) return true;
 		return paren.equals(sizeArg + " player") || paren.startsWith(sizeArg + " player");
 	}
 
@@ -1463,14 +1461,11 @@ public class PbTrackerPlugin extends Plugin
 	@Subscribe
 	public void onWidgetLoaded(WidgetLoaded event)
 	{
-		for (RaidScoreboard.Board board : RaidScoreboard.Board.values())
-		{
-			if (event.getGroupId() == board.group) raidBoardGates.computeIfAbsent(board, key -> new RaidBoardCaptureGate()).reset();
-		}
 		if (event.getGroupId() == TfaScoreboard.GROUP)
 		{
 			tfaReadCountdown = 0;
 			lastTfaChecklistCapture = Map.of();
+			tfaStableReader.reset();
 		}
 		if (event.getGroupId() == InterfaceID.JOURNALSCROLL)
 		{
@@ -1763,8 +1758,8 @@ public class PbTrackerPlugin extends Plugin
 		{
 			tfaCaptureInvalidated = false;
 			lastTfaChecklistCapture = Map.of();
+			tfaStableReader.reset();
 		}
-		captureRaidScoreboards();
 		if (checklistRequirementWarmup > 0) checklistRequirementWarmup--;
 		// Dynamic cells change after loading and when the user changes tabs/scrolls.
 		if (tfaReadCountdown-- <= 0)
@@ -1962,6 +1957,7 @@ public class PbTrackerPlugin extends Plugin
 		if (table == null || table.isHidden())
 		{
 			lastTfaChecklistCapture = Map.of();
+			tfaStableReader.reset();
 			return;
 		}
 		// Never interpret temporary loading placeholders as an empty encounter.
@@ -1970,12 +1966,15 @@ public class PbTrackerPlugin extends Plugin
 		String scope = checklistScopeActive;
 		if (scope == null) return;
 		TfaScoreboard.Scan scan = TfaScoreboard.scanTables(table);
+		if (!tfaStableReader.stable(scan)) return;
+		boolean diagnostics = queueTfaDiagnostics(table, scan);
 		tfaProgress.observe(scope, scan.rows);
 		updateTfaProgress(scope);
 		Map<String, Double> pbs = scan.pbs;
 		if (Boolean.getBoolean("pbtracker.localTest") && !pbs.isEmpty()) log.debug("TFA Personal records parsed: {}", pbs);
 		if (pbs.isEmpty())
 		{
+			if (diagnostics) sendSkippedOnlyNow();
 			if (tfaProgress.snapshot(scope).noRecords()) noteEmptyChecklistSource(SyncChecklist.Source.TFA);
 			return;
 		}
@@ -1995,58 +1994,40 @@ public class PbTrackerPlugin extends Plugin
 		syncCapturedSource(SyncChecklist.Source.TFA, best);
 	}
 
-	private void captureRaidScoreboards()
+	/**
+	 * Production is the TFA test bed: report scoreboard reads we refused, so a
+	 * layout or precision problem shows up in the admin "Rejected PBs" tab.
+	 * Rides the skipped-PB channel (deduped per session, sent with the next sync).
+	 */
+	private boolean queueTfaDiagnostics(Widget table, TfaScoreboard.Scan scan)
 	{
-		if (client.getGameState() != GameState.LOGGED_IN || checklistScopeActive == null) return;
-		for (RaidScoreboard.Board board : RaidScoreboard.Board.values())
+		boolean queued = false;
+		for (Map.Entry<String, Double> entry : scan.rounded.entrySet())
 		{
-			RaidBoardCaptureGate gate = raidBoardGates.computeIfAbsent(board, key -> new RaidBoardCaptureGate());
-			Widget root = client.getWidget(board.group << 16);
-			if (root == null || root.isHidden()) { gate.reset(); continue; }
-			List<String> overall = new ArrayList<>();
-			List<String> room = new ArrayList<>();
-			for (int size = 1; size <= board.maxSize; size++)
-			{
-				overall.add(visibleWidgetText(RaidScoreboard.personalOverallComponent(board, size)));
-				room.add(visibleWidgetText(RaidScoreboard.personalRoomComponent(board, size)));
-			}
-			int mode = client.getVarbitValue(board.varbit);
-			// Official scoreboard-init scripts listen to these transmit varps.
-			// Also require refreshed cell data: a local tab varbit alone is not
-			// proof that the server has supplied the new mode's records.
-			int transmit = client.getVarpValue(board == RaidScoreboard.Board.TOB ? 1746 : 3585);
-			List<String> snapshot = new ArrayList<>(overall);
-			snapshot.addAll(room);
-			List<String> metadata = new ArrayList<>();
-			for (int size = 1; size <= board.maxSize; size++)
-			{
-				// Public cells are freshness metadata ONLY, never parser inputs
-				// or PB payloads. They distinguish tabs when Personal is all '-'.
-				metadata.add(visibleWidgetText(RaidScoreboard.personalOverallComponent(board, size) + 2));
-				metadata.add(visibleWidgetText(RaidScoreboard.personalOverallComponent(board, size) + 3));
-			}
-			if (!gate.ready(mode, transmit, snapshot, metadata)) continue;
-			RaidScoreboard.Result result = RaidScoreboard.parse(board, mode, overall, room);
-			SyncChecklist.Source source = board == RaidScoreboard.Board.TOB ? SyncChecklist.Source.TOB : SyncChecklist.Source.TOA;
-			if (Boolean.getBoolean("pbtracker.localTest"))
-				log.info("Raid board Personal snapshot: {} mode={} transmit={} overall={} room={}", board, mode, transmit, overall, room);
-			Set<Integer> empty = emptyRaidModes.computeIfAbsent(board, key -> new HashSet<>());
-			if (!result.pbs.isEmpty())
-			{
-				empty.remove(mode);
-				syncCapturedSource(source, result.pbs);
-			}
-			else if (result.confirmedEmpty)
-			{
-				empty.add(mode);
-				boolean knownRecords = checklistCaptures.getOrDefault(checklistScopeActive, Map.of()).containsKey(source)
-					|| checklistTracker.entries(checklistScopeActive).stream().anyMatch(entry -> entry.source == source && entry.lastSyncedAt > 0);
-				// An empty Normal tab does not prove Entry/Hard/Expert are empty.
-				if (empty.size() == 3 && !knownRecords) noteEmptyChecklistSource(source);
-				else setStatus("No personal times on this " + source.label + " tab. Check the other difficulty tabs.");
-			}
-			else noteUnreadChecklistSource(source, "Personal times could not be read precisely. Enable precise timing and reopen this board.");
+			if (entry.getValue() <= 0) continue;
+			skippedPbs.add(entry.getKey(), entry.getValue(), "tfa_rounded");
+			queued = true;
 		}
+		if (scan.rows.isEmpty())
+		{
+			int cells = TfaScoreboard.cells(table).size();
+			// shortcut: the table needs a positive time, so the visible cell count stands in for it and
+			// tells layouts apart; add a real diagnostics field if this channel gets used a lot.
+			if (cells > 0)
+			{
+				log.warn("TFA scoreboard open but nothing readable ({} cells); reporting tfa_layout", cells);
+				skippedPbs.add("fractured archive", cells, "tfa_layout");
+				queued = true;
+			}
+		}
+		return queued;
+	}
+
+	private void sendSkippedOnlyNow()
+	{
+		if (client.getLocalPlayer() == null || client.getLocalPlayer().getName() == null) return;
+		String hash = accountHash != null ? accountHash : String.valueOf(client.getAccountHash());
+		sendSkippedOnly(hash, Text.sanitize(client.getLocalPlayer().getName()));
 	}
 
 	private String visibleWidgetText(int component)
@@ -2281,6 +2262,12 @@ public class PbTrackerPlugin extends Plugin
 			.replace("- (Team size:", "")
 			.replaceAll("[()]", "")
 			.trim();
+		java.util.regex.Matcher tfaSize = java.util.regex.Pattern.compile("([1-8]) players?").matcher(detail);
+		if (normalizedHeading.startsWith("Fractured Archive") && tfaSize.matches())
+		{
+			// Same "solo"/"N players" suffix as the Personal scoreboard keys.
+			detail = TfaScoreboard.sizeLabel(Integer.parseInt(tfaSize.group(1)));
+		}
 
 		return normalizedHeading + " - " + label + (detail.isEmpty() ? "" : " (" + detail + ")");
 	}
@@ -2590,7 +2577,7 @@ public class PbTrackerPlugin extends Plugin
 		Map<Quest, QuestState> quests = new java.util.EnumMap<>(Quest.class);
 		if (!specialWorld)
 		{
-			for (Quest quest : List.of(Quest.PRIEST_IN_PERIL, Quest.BENEATH_CURSED_SANDS,
+			for (Quest quest : List.of(
 				Quest.WHILE_GUTHIX_SLEEPS, Quest.THE_FINAL_DAWN, Quest.DESERT_TREASURE_II__THE_FALLEN_EMPIRE))
 			{
 				try { quests.put(quest, quest.getState(client)); }

@@ -24,6 +24,8 @@ final class TfaScoreboard
 	static final String BASE = "Fractured Archive";
 	private static final Pattern SIZE = Pattern.compile("([1-8]) players?", Pattern.CASE_INSENSITIVE);
 	private static final Pattern TIME = Pattern.compile("(?:(\\d{1,3}):)?(\\d{1,2}):([0-5]\\d)\\.(\\d{1,2})");
+	// A time shown without fractional precision: never synced, only reported as a diagnostic.
+	private static final Pattern ROUNDED_TIME = Pattern.compile("(?:(\\d{1,3}):)?(\\d{1,2}):([0-5]\\d)");
 	private static final Map<String, String> SECTIONS = new LinkedHashMap<>();
 	static
 	{
@@ -129,6 +131,31 @@ final class TfaScoreboard
 	{
 		final Map<String, Map<Integer, Double>> rows = new LinkedHashMap<>();
 		final Map<String, Double> pbs = new LinkedHashMap<>();
+		/** Rows whose Personal time had no fractional precision (key -> whole seconds). Diagnostics only. */
+		final Map<String, Double> rounded = new LinkedHashMap<>();
+	}
+
+	/**
+	 * Accepts a scan only when two consecutive reads (one capture period apart)
+	 * saw identical rows. A tab change can repaint the section label and its
+	 * rows on different frames; one read could pair a section with another
+	 * section's times, and an encounter time is shorter than Overall.
+	 */
+	static final class StableReader
+	{
+		private Map<String, Map<Integer, Double>> pending;
+
+		boolean stable(Scan scan)
+		{
+			if (scan.rows.equals(pending)) return true;
+			pending = scan.rows;
+			return false;
+		}
+
+		void reset()
+		{
+			pending = null;
+		}
 	}
 
 	static Scan scanTables(Widget root)
@@ -148,6 +175,7 @@ final class TfaScoreboard
 		if (headers == 1)
 		{
 			Scan parsed = scan(table);
+			result.rounded.putAll(parsed.rounded);
 			for (String section : parsed.rows.keySet())
 			{
 				if (duplicates.contains(section)) continue;
@@ -168,7 +196,13 @@ final class TfaScoreboard
 	static String key(String section, int size)
 	{
 		return BASE + (section.equals("Overall") ? "" : " - " + section)
-			+ " - Fastest Overall (" + size + " player)";
+			+ " - Fastest Overall (" + sizeLabel(size) + ")";
+	}
+
+	/** Team-size suffix shared with the website's allowlist: "solo", then "N players" (same as CoX/Nightmare). */
+	static String sizeLabel(int size)
+	{
+		return size == 1 ? "solo" : size + " players";
 	}
 
 	static Scan scan(List<Cell> cells)
@@ -237,15 +271,22 @@ final class TfaScoreboard
 			}
 			Matcher time = TIME.matcher(values.get(0).text);
 			// Require fractional precision: rounded whole seconds can falsely beat a precise PB.
-			if (!time.matches()) continue;
+			if (!time.matches())
+			{
+				Matcher whole = ROUNDED_TIME.matcher(values.get(0).text);
+				if (whole.matches() && (whole.group(1) == null || Integer.parseInt(whole.group(2)) < 60))
+				{
+					observation.rounded.put(key(section, team), (whole.group(1) == null ? 0 : Integer.parseInt(whole.group(1)) * 3600.0)
+						+ Integer.parseInt(whole.group(2)) * 60.0 + Integer.parseInt(whole.group(3)));
+				}
+				continue;
+			}
 			int minutes = Integer.parseInt(time.group(2));
 			if (time.group(1) != null && minutes >= 60) continue;
 			double seconds = (time.group(1) == null ? 0 : Integer.parseInt(time.group(1)) * 3600.0)
 				+ minutes * 60.0 + Double.parseDouble(time.group(3) + "." + time.group(4));
 			if (seconds <= 0 || !Double.isFinite(seconds)) continue;
-			String key = BASE + (section.equals("Overall") ? "" : " - " + section)
-				+ " - Fastest Overall (" + size.group(1) + " player)";
-			result.put(key, seconds);
+			result.put(key(section, team), seconds);
 			observation.rows.computeIfAbsent(section, ignored -> new LinkedHashMap<>()).put(team, seconds);
 		}
 		return observation;

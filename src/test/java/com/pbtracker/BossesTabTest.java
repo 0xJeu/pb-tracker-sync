@@ -22,8 +22,8 @@ public class BossesTabTest
 					}
 				};
 				BossesTab tab = new BossesTab(client, null, name -> { });
-				String overall = "fractured archive - fastest overall (1 player)";
-				String guardian = "fractured archive - archive guardian - fastest overall (2 player)";
+				String overall = "fractured archive - fastest overall (solo)";
+				String guardian = "fractured archive - archive guardian - fastest overall (2 players)";
 				tab.setBosses(java.util.List.of(overall, guardian));
 				java.lang.reflect.Field pickerField = BossesTab.class.getDeclaredField("pickerList");
 				pickerField.setAccessible(true);
@@ -40,7 +40,7 @@ public class BossesTabTest
 				long before = generation.getLong(tab);
 				tab.setBosses(java.util.List.of(overall,
 					guardian,
-					"fractured archive - ocellus - fastest overall (1 player)"));
+					"fractured archive - ocellus - fastest overall (solo)"));
 				javax.swing.JComboBox<?> refreshed = (javax.swing.JComboBox<?>)
 					((javax.swing.JPanel) panel.getComponent(0)).getComponent(0);
 				assertEquals(3, refreshed.getItemCount());
@@ -53,7 +53,7 @@ public class BossesTabTest
 				for (String encounter : java.util.List.of("ezekiel", "bork and the smorks", "moia",
 					"dreadnoth the jellied", "the dagon'hai", "xarth", "ocellus"))
 				{
-					all.add("fractured archive - " + encounter + " - fastest overall (1 player)");
+					all.add("fractured archive - " + encounter + " - fastest overall (solo)");
 				}
 				tab.setBosses(all);
 				javax.swing.JPanel modeRow = (javax.swing.JPanel) panel.getComponent(0);
@@ -69,7 +69,7 @@ public class BossesTabTest
 				assertEquals(guardian, variant.get(tab));
 				assertEquals(before, generation.getLong(tab));
 				full.setSelectedItem("Ocellus");
-				assertEquals("fractured archive - ocellus - fastest overall (1 player)", variant.get(tab));
+				assertEquals("fractured archive - ocellus - fastest overall (solo)", variant.get(tab));
 				assertEquals(before + 1, generation.getLong(tab));
 			}
 			catch (ReflectiveOperationException ex)

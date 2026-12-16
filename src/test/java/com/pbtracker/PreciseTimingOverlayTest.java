@@ -37,7 +37,7 @@ public class PreciseTimingOverlayTest
 			assertEquals(PbTrackerTheme.PANEL, overlay.getPanelComponent().getBackgroundColor());
 			assertEquals(5, overlay.getPanelComponent().getChildren().size());
 			LineComponent instruction = (LineComponent) overlay.getPanelComponent().getChildren().get(3);
-			assertTrue(instruction.getLeft().contains("\"Enable precise timing\""));
+			assertTrue(((String) field(instruction, "left")).contains("\"Enable precise timing\""));
 			java.nio.file.Path preview = java.nio.file.Paths.get("build/precise-timing-overlay.png");
 			java.nio.file.Files.createDirectories(preview.getParent());
 			javax.imageio.ImageIO.write(image.getSubimage(0, 0, first.width, first.height), "png", preview.toFile());
@@ -46,7 +46,7 @@ public class PreciseTimingOverlayTest
 			assertEquals("Enable precise timing", field(title, "text"));
 			assertEquals(PbTrackerTheme.GOLD_LIGHT, field(title, "color"));
 			String[] lines = {"PB Tracker needs exact scoreboard times.", "1. Settings (Game settings) > All Settings",
-				"2. Search \"precise\"; enable the option.", "3. Reopen your scoreboard."};
+				"2. Search \"precise\"; turn on \"Enable precise timing\".", "3. Reopen your scoreboard."};
 			for (int i = 0; i < lines.length; i++)
 			{
 				Object line = overlay.getPanelComponent().getChildren().get(i + 1);
