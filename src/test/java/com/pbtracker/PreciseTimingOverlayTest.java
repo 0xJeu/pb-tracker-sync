@@ -30,9 +30,14 @@ public class PreciseTimingOverlayTest
 			assertNotNull(first);
 			assertTrue("Rendered width: " + first.width, first.width >= 230 && first.width <= 245);
 			assertTrue(first.height > 50 && first.height < 200);
-			assertEquals(OverlayPosition.TOP_LEFT, overlay.getPosition());
+			assertEquals(OverlayPosition.DYNAMIC, overlay.getPosition());
+			assertTrue(overlay.isMovable());
+			assertFalse(overlay.isResizable());
+			assertEquals(overlay.guideFont, graphics.getFont());
 			assertEquals(PbTrackerTheme.PANEL, overlay.getPanelComponent().getBackgroundColor());
 			assertEquals(5, overlay.getPanelComponent().getChildren().size());
+			LineComponent instruction = (LineComponent) overlay.getPanelComponent().getChildren().get(3);
+			assertTrue(instruction.getLeft().contains("\"Enable precise timing\""));
 			java.nio.file.Path preview = java.nio.file.Paths.get("build/precise-timing-overlay.png");
 			java.nio.file.Files.createDirectories(preview.getParent());
 			javax.imageio.ImageIO.write(image.getSubimage(0, 0, first.width, first.height), "png", preview.toFile());
