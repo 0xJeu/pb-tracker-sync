@@ -9,15 +9,15 @@ final class SyncChecklistFeedback
 {
 	private SyncChecklistFeedback() {}
 
-	static String success(Map<SyncChecklist.Source, Integer> confirmed, boolean local, TfaSyncProgress.Snapshot progress)
+	static String success(Map<SyncChecklist.Source, Integer> confirmed, TfaSyncProgress.Snapshot progress)
 	{
-		String message = success(confirmed, local);
+		String message = success(confirmed);
 		if (message != null && progress != null && confirmed.containsKey(SyncChecklist.Source.TFA))
 			message += " TFA setup: " + progress.checkedCount + " of 9 sections checked.";
 		return message;
 	}
 
-	static String success(Map<SyncChecklist.Source, Integer> confirmed, boolean local)
+	static String success(Map<SyncChecklist.Source, Integer> confirmed)
 	{
 		if (confirmed == null || confirmed.isEmpty()) return null;
 		List<SyncChecklist.Source> sources = new ArrayList<>();
@@ -32,7 +32,7 @@ final class SyncChecklistFeedback
 			sources.add(source);
 		}
 		if (sources.isEmpty()) return null;
-		String prefix = local ? "[PB Tracker - Local test] " : "[PB Tracker] ";
+		String prefix = "[PB Tracker] ";
 		if (sources.size() == 1)
 		{
 			SyncChecklist.Source source = sources.get(0);

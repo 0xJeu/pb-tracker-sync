@@ -179,7 +179,7 @@ public class SyncChecklistTrackerTest
 		assertNotNull(fresh);
 		Map<Source, Integer> stale = tracker.confirm(old, List.of(pb("duke sucellus", 10)), 123);
 		assertTrue(stale.isEmpty());
-		assertNull(SyncChecklistFeedback.success(stale, true));
+		assertNull(SyncChecklistFeedback.success(stale));
 		assertEquals(0, duke().lastSyncedAt);
 		assertEquals("Syncing...", duke().message);
 		assertEquals(Map.of(Source.DUKE, 1), tracker.confirm(fresh, List.of(pb("duke sucellus", 10)), 456));

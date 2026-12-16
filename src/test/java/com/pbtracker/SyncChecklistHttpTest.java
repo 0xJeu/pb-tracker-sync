@@ -47,8 +47,6 @@ public class SyncChecklistHttpTest
 			exchange.close();
 		});
 		server.start();
-		String previous = System.getProperty("pbtracker.localTest");
-		System.clearProperty("pbtracker.localTest");
 		OkHttpClient http = new OkHttpClient.Builder().readTimeout(5, TimeUnit.SECONDS).build();
 		try
 		{
@@ -89,7 +87,7 @@ public class SyncChecklistHttpTest
 			progress.confirm("local", lookup.player.pbs);
 			assertEquals(storeRecords ? 1 : 0, progress.snapshot("local").checkedCount);
 			assertEquals(storeRecords ? Map.of(SyncChecklist.Source.TFA, 1) : Map.of(), confirmed);
-			assertEquals(storeRecords, SyncChecklistFeedback.success(confirmed, true) != null);
+			assertEquals(storeRecords, SyncChecklistFeedback.success(confirmed) != null);
 			SyncChecklist.Entry state = tracker.entries(ticket.scope).stream().filter(e -> e.source == SyncChecklist.Source.TFA).findFirst().get();
 			assertEquals(storeRecords ? 123456L : 0, state.lastSyncedAt);
 			if (storeRecords) assertNull(state.message); else assertNotNull(state.message);
@@ -99,26 +97,6 @@ public class SyncChecklistHttpTest
 			server.stop(0);
 			http.dispatcher().executorService().shutdownNow();
 			http.connectionPool().evictAll();
-			if (previous == null) System.clearProperty("pbtracker.localTest"); else System.setProperty("pbtracker.localTest", previous);
-		}
-	}
-
-	@Test public void walkthroughCannotDisableUploadsInNormalProductionRun()
-	{
-		String local = System.getProperty("pbtracker.localTest");
-		String mode = System.getProperty("pbtracker.checklistWalkthrough");
-		try
-		{
-			System.clearProperty("pbtracker.localTest");
-			System.setProperty("pbtracker.checklistWalkthrough", "true");
-			assertFalse(PbTrackerPlugin.walkthroughMode());
-			System.setProperty("pbtracker.localTest", "true");
-			assertTrue(PbTrackerPlugin.walkthroughMode());
-		}
-		finally
-		{
-			if (local == null) System.clearProperty("pbtracker.localTest"); else System.setProperty("pbtracker.localTest", local);
-			if (mode == null) System.clearProperty("pbtracker.checklistWalkthrough"); else System.setProperty("pbtracker.checklistWalkthrough", mode);
 		}
 	}
 }

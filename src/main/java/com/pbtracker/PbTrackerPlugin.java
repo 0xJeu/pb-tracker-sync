@@ -340,7 +340,6 @@ public class PbTrackerPlugin extends Plugin
 	private static final String TFA_CACHE_GROUP = "pbtrackerTfa";
 	private int tfaReadCountdown;
 	private volatile boolean tfaCaptureInvalidated;
-	private String tfaLocalDiagnostic;
 	private Map<String, Double> lastTfaChecklistCapture = Map.of();
 	private final TfaScoreboard.StableReader tfaStableReader = new TfaScoreboard.StableReader();
 	private volatile String checklistScopeActive;
@@ -358,11 +357,6 @@ public class PbTrackerPlugin extends Plugin
 	private TfaProgressOverlay tfaProgressOverlay;
 	private int checklistRequirementWarmup;
 
-	static boolean walkthroughMode()
-	{
-		return Boolean.getBoolean("pbtracker.localTest") && Boolean.getBoolean("pbtracker.checklistWalkthrough");
-	}
-
 	private String checklistScope(String hash)
 	{
 		return checklistScope(hash, syncClient.apiBaseUrl());
@@ -370,7 +364,7 @@ public class PbTrackerPlugin extends Plugin
 
 	private String checklistScope(String hash, String backend)
 	{
-		return hash + "|" + backend + "|" + System.getProperty("pbtracker.checklistSession", "normal");
+		return hash + "|" + backend + "|normal";
 	}
 	private final DelveChatCapture delveChatCapture = new DelveChatCapture();
 	private final SkippedPbQueue skippedPbs = new SkippedPbQueue();
@@ -386,7 +380,7 @@ public class PbTrackerPlugin extends Plugin
 
 	static String syncStateGroup()
 	{
-		return Boolean.getBoolean("pbtracker.localTest") ? "pbtrackerLocalTest" : SETTINGS_GROUP;
+		return SETTINGS_GROUP;
 	}
 	// Manual syncs bypass this store's gate. A 409 credential mismatch also
 	// clears the current account's value so an install-recovery probe cannot be
@@ -510,11 +504,6 @@ public class PbTrackerPlugin extends Plugin
 		tfaProgressOverlay = new TfaProgressOverlay(() -> isTfaBoardVisible() && checklistScopeActive != null,
 			() -> tfaProgress.snapshot(checklistScopeActive));
 		overlayManager.add(tfaProgressOverlay);
-		if (Boolean.getBoolean("pbtracker.localTest") && Boolean.getBoolean("pbtracker.resetGuidePositions"))
-		{
-			overlayManager.resetOverlay(preciseTimingOverlay);
-			overlayManager.resetOverlay(tfaProgressOverlay);
-		}
 		checklistTracker = new SyncChecklistTracker(new PersistedFingerprintStore.ConfigStore()
 		{
 			public String get(String key) { return configManager.getConfiguration("pbtrackerChecklist", key); }
@@ -535,7 +524,6 @@ public class PbTrackerPlugin extends Plugin
 		chatCommandManager.registerCommandAsync(PBR_COMMAND_STRING, this::pbrLookup);
 
 		sidePanel = new PbTrackerSidePanel(syncClient, spriteManager, config, localProfileLoadCoordinator, () -> accountHash);
-		if (walkthroughMode()) javax.swing.SwingUtilities.invokeLater(() -> sidePanel.showSetupTab());
 		navButton = net.runelite.client.ui.NavigationButton.builder()
 			.tooltip("PB Tracker")
 			.icon(buildNavIcon())
@@ -679,7 +667,7 @@ public class PbTrackerPlugin extends Plugin
 		checklistRequirementWarmup = 3;
 		refreshChecklist(checklistScopeActive);
 		recoveryRetryCoordinator.activateAccount(currentAccountHash);
-		if (config.syncOnLogin() && !walkthroughMode())
+		if (config.syncOnLogin())
 		{
 			scheduleLoginSync(currentAccountHash);
 		}
@@ -953,7 +941,7 @@ public class PbTrackerPlugin extends Plugin
 			return;
 		}
 
-		if (walkthroughMode() || !config.autoSync() || !CONFIG_GROUP.equals(event.getGroup()))
+		if (!config.autoSync() || !CONFIG_GROUP.equals(event.getGroup()))
 		{
 			return;
 		}
@@ -1492,7 +1480,6 @@ public class PbTrackerPlugin extends Plugin
 	@Subscribe
 	public void onChatMessage(ChatMessage event)
 	{
-		if (walkthroughMode()) return;
 		delveChatCapture.noteDelveTime(event.getType(), event.getMessage(), client.getAccountHash());
 		delveChatCapture.noteChatPbTime(event.getType(), event.getMessage(), client.getAccountHash(), client.getTickCount());
 		Map<String, Double> pb = delveChatCapture.pbToSync(
@@ -1937,23 +1924,6 @@ public class PbTrackerPlugin extends Plugin
 		if (client.getGameState() != GameState.LOGGED_IN || client.getLocalPlayer() == null
 			|| configManager.getRSProfileKey() == null) return;
 		Widget table = client.getWidget(TfaScoreboard.TABLES);
-		// Local-test-only diagnostics let us verify the real populated widget
-		// layout without guessing indices or sending any values to production.
-		if (Boolean.getBoolean("pbtracker.localTest"))
-		{
-			Widget allStats = client.getWidget((TfaScoreboard.GROUP << 16) | 24);
-			if (allStats != null && !allStats.isHidden())
-			{
-				String snapshot = TfaScoreboard.cells(allStats).stream()
-					.map(c -> c.text + " @ " + c.bounds.x + "," + c.bounds.y + "," + c.bounds.width + "," + c.bounds.height)
-					.collect(java.util.stream.Collectors.joining(" | "));
-				if (!snapshot.equals(tfaLocalDiagnostic))
-				{
-					tfaLocalDiagnostic = snapshot;
-					log.info("TFA local widget layout: {}", snapshot);
-				}
-			}
-		}
 		if (table == null || table.isHidden())
 		{
 			lastTfaChecklistCapture = Map.of();
@@ -1971,7 +1941,6 @@ public class PbTrackerPlugin extends Plugin
 		tfaProgress.observe(scope, scan.rows);
 		updateTfaProgress(scope);
 		Map<String, Double> pbs = scan.pbs;
-		if (Boolean.getBoolean("pbtracker.localTest") && !pbs.isEmpty()) log.debug("TFA Personal records parsed: {}", pbs);
 		if (pbs.isEmpty())
 		{
 			if (diagnostics) sendSkippedOnlyNow();
@@ -1985,9 +1954,9 @@ public class PbTrackerPlugin extends Plugin
 		{
 			if (!TrackedBosses.isTracked(entry.getKey())) continue;
 			Double cached = configManager.getRSProfileConfiguration(TFA_CACHE_GROUP, entry.getKey(), double.class);
-			double seconds = !walkthroughMode() && cached != null && cached > 0 && Double.isFinite(cached)
+			double seconds = cached != null && cached > 0 && Double.isFinite(cached)
 				? Math.min(cached, entry.getValue()) : entry.getValue();
-			if (!walkthroughMode() && (cached == null || Double.compare(cached, seconds) != 0))
+			if (cached == null || Double.compare(cached, seconds) != 0)
 				configManager.setRSProfileConfiguration(TFA_CACHE_GROUP, entry.getKey(), seconds);
 			best.put(entry.getKey(), seconds);
 		}
@@ -2295,12 +2264,6 @@ public class PbTrackerPlugin extends Plugin
 
 	private void syncAll(boolean force)
 	{
-		if (walkthroughMode())
-		{
-			// A clean walkthrough must never repopulate from RuneLite's caches.
-			if (force) syncChecklistCaptures();
-			return;
-		}
 		String profileKey = configManager.getRSProfileKey();
 		if (profileKey == null)
 		{
@@ -2651,16 +2614,6 @@ public class PbTrackerPlugin extends Plugin
 		submitChecklistTicket(ticket);
 	}
 
-	private void syncChecklistCaptures()
-	{
-		String scope = checklistScopeActive;
-		Map<SyncChecklist.Source, Map<String, Double>> captured = scope == null ? Map.of()
-			: new LinkedHashMap<>(checklistCaptures.getOrDefault(scope, Map.of()));
-		if (captured.isEmpty()) { setStatus("Open your Adventure Log or a scoreboard first. Cached login uploads are off in this local walkthrough."); return; }
-		SyncChecklistTracker.Ticket ticket = checklistTracker.capture(scope, captured);
-		if (ticket != null) { refreshChecklist(scope); submitChecklistTicket(ticket); }
-	}
-
 	private void submitChecklistTicket(SyncChecklistTracker.Ticket ticket)
 	{
 		Map<String, Double> payload = new LinkedHashMap<>();
@@ -2707,7 +2660,7 @@ public class PbTrackerPlugin extends Plugin
 			updateTfaProgress(ticket.scope);
 			refreshChecklist(ticket.scope);
 			if (ticket.scope.equals(checklistScopeActive)) refreshBossList();
-			String message = SyncChecklistFeedback.success(confirmed, Boolean.getBoolean("pbtracker.localTest"), tfaProgress.snapshot(ticket.scope));
+			String message = SyncChecklistFeedback.success(confirmed, tfaProgress.snapshot(ticket.scope));
 			if (message != null) clientThread.invokeLater(() ->
 			{
 				synchronized (tracker)

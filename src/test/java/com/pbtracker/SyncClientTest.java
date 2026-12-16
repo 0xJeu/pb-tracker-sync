@@ -17,25 +17,6 @@ import static org.junit.Assert.assertNull;
  */
 public class SyncClientTest
 {
-	@Test
-	public void localHarnessCannotUseSavedProductionEndpoint()
-	{
-		String previous = System.getProperty("pbtracker.localTest");
-		try
-		{
-			System.setProperty("pbtracker.localTest", "true");
-			org.junit.Assert.assertEquals("http://localhost:3001", newClient().apiBaseUrl());
-			org.junit.Assert.assertEquals("pbtrackerLocalTest", PbTrackerPlugin.syncStateGroup());
-			System.clearProperty("pbtracker.localTest");
-			org.junit.Assert.assertNotEquals("pbtrackerLocalTest", PbTrackerPlugin.syncStateGroup());
-		}
-		finally
-		{
-			if (previous == null) System.clearProperty("pbtracker.localTest");
-			else System.setProperty("pbtracker.localTest", previous);
-		}
-	}
-
 	private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 
 	@Test public void capturedBackendPreservesSkippedDiagnosticsIncludingSkippedOnly() throws Exception

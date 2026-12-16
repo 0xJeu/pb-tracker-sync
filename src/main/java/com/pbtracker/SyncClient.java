@@ -33,9 +33,6 @@ class SyncClient
 
 	String apiBaseUrl()
 	{
-		// Developer harness only: force every request to the local preview,
-		// regardless of the user's saved production URL.
-		if (Boolean.getBoolean("pbtracker.localTest")) return "http://localhost:3001";
 		return config.apiBaseUrl() == null ? "" : config.apiBaseUrl().replaceAll("/+$", "");
 	}
 
