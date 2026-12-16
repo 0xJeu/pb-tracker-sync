@@ -121,6 +121,12 @@ final class InstallRecoveryCircuitBreaker
 		state.blockedUntilMillis = Math.max(state.blockedUntilMillis, retryAt);
 	}
 
+	/** True when no install-recovery state is blocking or probing this account. */
+	synchronized boolean isClear(String accountHash)
+	{
+		return !states.containsKey(accountHash);
+	}
+
 	synchronized void recordSuccess(String accountHash)
 	{
 		states.remove(accountHash);

@@ -136,8 +136,9 @@ public class DelveChatCaptureTest
 		// Phase line at tick 100; RuneLite saves it as the PB on the kill-count line at tick 300.
 		capture.noteChatPbTime(ChatMessageType.GAMEMESSAGE, "Phase 1 duration: <col=ff0000>0:28.80</col> (new personal best)", 1L, 100);
 		assertTrue(capture.isUnpairedPbLeak(1L, 28.8, 300));
-		// Remembered for the bulk sync path too.
-		assertTrue(capture.isLikelyDelveLeak(1L, "yama", 28.8));
+		// Remembered for the bulk sync path too, as a phase leak rather than a delve one.
+		assertTrue(capture.isKnownPhaseLeak(1L, 28.8));
+		assertFalse(capture.isLikelyDelveLeak(1L, "yama", 28.8));
 	}
 
 	@Test
