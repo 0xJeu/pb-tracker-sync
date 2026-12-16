@@ -221,4 +221,19 @@ public class TfaScoreboardTest
 		assertEquals("Fractured Archive - Ocellus - Fastest Overall (8 players)",
 			PbTrackerPlugin.buildKey("The Fractured Archive - Ocellus", "Overall time - (Team size: 8 player)"));
 	}
+
+	@Test public void scoreboardReadIsAcceptedOnlyAfterTwoIdenticalReads()
+	{
+		TfaScoreboard.StableReader reader = new TfaScoreboard.StableReader();
+		TfaScoreboard.Scan overall = new TfaScoreboard.Scan();
+		overall.rows.put("Overall", new java.util.LinkedHashMap<>(Map.of(1, 1674.6)));
+		// Same label, different rows: a half-repainted tab switch.
+		TfaScoreboard.Scan torn = new TfaScoreboard.Scan();
+		torn.rows.put("Overall", new java.util.LinkedHashMap<>(Map.of(1, 100.2)));
+		assertFalse(reader.stable(overall));
+		assertFalse(reader.stable(torn));
+		assertTrue(reader.stable(torn));
+		reader.reset();
+		assertFalse(reader.stable(torn));
+	}
 }

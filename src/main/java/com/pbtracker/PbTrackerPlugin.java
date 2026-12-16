@@ -342,6 +342,7 @@ public class PbTrackerPlugin extends Plugin
 	private volatile boolean tfaCaptureInvalidated;
 	private String tfaLocalDiagnostic;
 	private Map<String, Double> lastTfaChecklistCapture = Map.of();
+	private final TfaScoreboard.StableReader tfaStableReader = new TfaScoreboard.StableReader();
 	private volatile String checklistScopeActive;
 	private final Map<String, Map<SyncChecklist.Source, Map<String, Double>>> checklistCaptures = new java.util.concurrent.ConcurrentHashMap<>();
 	private SyncChecklistTracker checklistTracker;
@@ -618,6 +619,7 @@ public class PbTrackerPlugin extends Plugin
 		if (!scope.equals(checklistScopeActive))
 		{
 			lastTfaChecklistCapture = Map.of();
+			tfaStableReader.reset();
 			preciseTimingEnabled = null;
 			checklistRequirements = SyncRequirements.unknown();
 			checklistConstruction = 0;
@@ -1414,6 +1416,7 @@ public class PbTrackerPlugin extends Plugin
 		{
 			tfaReadCountdown = 0;
 			lastTfaChecklistCapture = Map.of();
+			tfaStableReader.reset();
 		}
 		if (event.getGroupId() == InterfaceID.JOURNALSCROLL)
 		{
@@ -1706,6 +1709,7 @@ public class PbTrackerPlugin extends Plugin
 		{
 			tfaCaptureInvalidated = false;
 			lastTfaChecklistCapture = Map.of();
+			tfaStableReader.reset();
 		}
 		if (checklistRequirementWarmup > 0) checklistRequirementWarmup--;
 		// Dynamic cells change after loading and when the user changes tabs/scrolls.
@@ -1904,6 +1908,7 @@ public class PbTrackerPlugin extends Plugin
 		if (table == null || table.isHidden())
 		{
 			lastTfaChecklistCapture = Map.of();
+			tfaStableReader.reset();
 			return;
 		}
 		// Never interpret temporary loading placeholders as an empty encounter.
@@ -1912,6 +1917,7 @@ public class PbTrackerPlugin extends Plugin
 		String scope = checklistScopeActive;
 		if (scope == null) return;
 		TfaScoreboard.Scan scan = TfaScoreboard.scanTables(table);
+		if (!tfaStableReader.stable(scan)) return;
 		tfaProgress.observe(scope, scan.rows);
 		updateTfaProgress(scope);
 		Map<String, Double> pbs = scan.pbs;

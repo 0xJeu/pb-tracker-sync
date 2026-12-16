@@ -125,6 +125,29 @@ final class TfaScoreboard
 		final Map<String, Double> pbs = new LinkedHashMap<>();
 	}
 
+	/**
+	 * Accepts a scan only when two consecutive reads (one capture period apart)
+	 * saw identical rows. A tab change can repaint the section label and its
+	 * rows on different frames; one read could pair a section with another
+	 * section's times, and an encounter time is shorter than Overall.
+	 */
+	static final class StableReader
+	{
+		private Map<String, Map<Integer, Double>> pending;
+
+		boolean stable(Scan scan)
+		{
+			if (scan.rows.equals(pending)) return true;
+			pending = scan.rows;
+			return false;
+		}
+
+		void reset()
+		{
+			pending = null;
+		}
+	}
+
 	static Scan scanTables(Widget root)
 	{
 		Scan result = new Scan();
