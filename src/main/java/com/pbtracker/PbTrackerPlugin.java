@@ -31,6 +31,7 @@ import net.runelite.client.util.LinkBrowser;
 import net.runelite.client.util.Text;
 import okhttp3.Call;
 import okhttp3.Callback;
+import okhttp3.HttpUrl;
 import okhttp3.Response;
 
 import javax.inject.Inject;
@@ -385,48 +386,14 @@ public class PbTrackerPlugin extends Plugin
 	// Manual syncs bypass this store's gate. A 409 credential mismatch also
 	// clears the current account's value so an install-recovery probe cannot be
 	// mistaken for an unchanged successful payload.
-	private final PersistedFingerprintStore persistedFingerprintStore =
-		new PersistedFingerprintStore(new PersistedFingerprintStore.ConfigStore()
-		{
-			@Override
-			public String get(String key)
-			{
-				return configManager.getConfiguration(syncStateGroup(), key);
-			}
-
-			@Override
-			public void set(String key, String value)
-			{
-				configManager.setConfiguration(syncStateGroup(), key, value);
-			}
-
-			@Override
-			public void unset(String key)
-			{
-				configManager.unsetConfiguration(syncStateGroup(), key);
-			}
-		});
-	private final PersistedRecoveryRetryStore persistedRecoveryRetryStore =
-		new PersistedRecoveryRetryStore(new PersistedFingerprintStore.ConfigStore()
-		{
-			@Override
-			public String get(String key)
-			{
-				return configManager.getConfiguration(syncStateGroup(), key);
-			}
-
-			@Override
-			public void set(String key, String value)
-			{
-				configManager.setConfiguration(syncStateGroup(), key, value);
-			}
-
-			@Override
-			public void unset(String key)
-			{
-				configManager.unsetConfiguration(syncStateGroup(), key);
-			}
-		});
+	private final PersistedFingerprintStore.ConfigStore settings = new PersistedFingerprintStore.ConfigStore()
+	{
+		public String get(String key) { return configManager.getConfiguration(syncStateGroup(), key); }
+		public void set(String key, String value) { configManager.setConfiguration(syncStateGroup(), key, value); }
+		public void unset(String key) { configManager.unsetConfiguration(syncStateGroup(), key); }
+	};
+	private final PersistedFingerprintStore persistedFingerprintStore = new PersistedFingerprintStore(settings);
+	private final PersistedRecoveryRetryStore persistedRecoveryRetryStore = new PersistedRecoveryRetryStore(settings);
 	private final LocalProfileLoadCoordinator localProfileLoadCoordinator = new LocalProfileLoadCoordinator();
 	private final PersistentSyncCoordinator persistentSyncCoordinator =
 		new PersistentSyncCoordinator(persistedFingerprintStore, localProfileLoadCoordinator);
@@ -487,9 +454,47 @@ public class PbTrackerPlugin extends Plugin
 		return true;
 	}
 
+	static String migratedClanServerUrl(String legacyApiBaseUrl, String currentClanServerUrl)
+	{
+		if (currentClanServerUrl != null && !currentClanServerUrl.isBlank()) return null;
+		return SyncClient.normalizeClanServerUrl(legacyApiBaseUrl);
+	}
+
+	static void migrateLegacyApiBaseUrl(PersistedFingerprintStore.ConfigStore store)
+	{
+		String legacy = store.get("apiBaseUrl");
+		if (legacy == null) return;
+		String url = migratedClanServerUrl(legacy, store.get("clanServerUrl"));
+		if (url != null)
+		{
+			store.set("clanServerUrl", url);
+			store.set("clanUrlMigrated", "true");
+		}
+		store.unset("apiBaseUrl");
+	}
+
+	static String takeUpdateNotice(PersistedFingerprintStore.ConfigStore store)
+	{
+		if ("true".equals(store.get("updateNoticeShown"))) return null;
+		String text = "[PB Tracker] PB Tracker Sync now always syncs to PB Tracker, including the names and times of every personal best RuneLite records.";
+		if ("true".equals(store.get("clanUrlMigrated")))
+		{
+			String server = SyncClient.normalizeClanServerUrl(store.get("clanServerUrl"));
+			if (server != null)
+			{
+				text += " Your previous server (" + HttpUrl.parse(server).host()
+					+ ") is now your Clan server URL and still receives your syncs. Clear it in the plugin settings to stop.";
+			}
+		}
+		store.set("updateNoticeShown", "true");
+		store.unset("clanUrlMigrated");
+		return text;
+	}
+
 	@Override
 	protected void startUp()
 	{
+		migrateLegacyApiBaseUrl(settings);
 		tfaProgress = new TfaSyncProgress(new PersistedFingerprintStore.ConfigStore()
 		{
 			public String get(String key) { return configManager.getConfiguration("pbtrackerChecklist", key); }
@@ -650,6 +655,15 @@ public class PbTrackerPlugin extends Plugin
 
 	private void onLoggedIn()
 	{
+		String notice = takeUpdateNotice(settings);
+		if (notice != null)
+		{
+			clientThread.invokeLater(() ->
+			{
+				String message = new ChatMessageBuilder().append(PbTrackerTheme.GOLD_LIGHT, notice).build();
+				client.addChatMessage(ChatMessageType.GAMEMESSAGE, "", message, "");
+			});
+		}
 		String currentAccountHash = String.valueOf(client.getAccountHash());
 		accountHash = currentAccountHash;
 		String scope = checklistScope(currentAccountHash);
@@ -905,13 +919,6 @@ public class PbTrackerPlugin extends Plugin
 			if ("autoSync".equals(event.getKey()) && "true".equals(event.getNewValue()))
 			{
 				tfaCaptureInvalidated = true;
-			}
-			if ("apiBaseUrl".equals(event.getKey()) && accountHash != null && checklistScopeActive != null)
-			{
-				checklistScopeActive = checklistScope(accountHash);
-				tfaCaptureInvalidated = true;
-				tfaProgressSnapshot = tfaProgress.snapshot(checklistScopeActive);
-				refreshChecklist(checklistScopeActive);
 			}
 			// The config panel has no notion of a "button" - toggling a
 			// checkbox to trigger an action is the usual RuneLite idiom for
@@ -2371,13 +2378,21 @@ public class PbTrackerPlugin extends Plugin
 	 */
 	private void dumpRawPersonalBests()
 	{
-		String profileKey = configManager.getRSProfileKey();
-		if (profileKey == null)
+		Map<String, Double> raw = readRawPersonalBests();
+		if (raw == null)
 		{
 			setStatus("Not logged in yet - log in, then try again.");
 			return;
 		}
+		String report = buildRawPbReport(raw);
+		Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(report), null);
+		setStatus("Copied " + raw.size() + " raw PB value(s) to clipboard.");
+	}
 
+	private Map<String, Double> readRawPersonalBests()
+	{
+		String profileKey = configManager.getRSProfileKey();
+		if (profileKey == null) return null;
 		List<String> bossKeys = configManager.getRSProfileConfigurationKeys(CONFIG_GROUP, profileKey, "");
 
 		Map<String, Double> raw = new HashMap<>();
@@ -2390,9 +2405,20 @@ public class PbTrackerPlugin extends Plugin
 			}
 		}
 
-		String report = buildRawPbReport(raw);
-		Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(report), null);
-		setStatus("Copied " + raw.size() + " raw PB value(s) to clipboard.");
+		return raw;
+	}
+
+	static Map<String, Double> rawPbsForSync(Map<String, Double> raw)
+	{
+		if (raw == null) return null;
+		Map<String, Double> result = new TreeMap<>();
+		for (Map.Entry<String, Double> entry : new TreeMap<>(raw).entrySet())
+		{
+			if (entry.getValue() == null || !Double.isFinite(entry.getValue())) continue;
+			result.put(entry.getKey(), entry.getValue());
+			if (result.size() == 500) break;
+		}
+		return result.isEmpty() ? null : result;
 	}
 
 	/**
@@ -2728,7 +2754,8 @@ public class PbTrackerPlugin extends Plugin
 		// callback below has a single, unconditional value to record - no
 		// ternary needed there, and the extra SHA-256 over a short string is
 		// negligible on the manual-sync path.
-		String persistedFingerprint = SyncFingerprint.compute(hash, name, pbs);
+		SyncClient.ClanChoice choice = syncClient.clanChoice();
+		String persistedFingerprint = SyncFingerprint.compute(hash, name, pbs, choice.destination(capturedBackend));
 
 		if (fingerprint != null && !automaticSyncDeduplicator.tryStart(fingerprint, System.currentTimeMillis()))
 		{
@@ -2742,6 +2769,7 @@ public class PbTrackerPlugin extends Plugin
 				installRecoveryCircuitBreaker.beginAutomaticAttempt(hash, System.currentTimeMillis());
 			if (!decision.allowed)
 			{
+				syncClient.sendClan(choice, hash, name, pbs, List.of(), installSecret);
 				checklistFailed(checklistTicket, "Sync delayed by install recovery - reopen this source later.");
 				// The deduplicator claimed this payload before the recovery gate
 				// was checked. Release it as unsuccessful so a later permitted
@@ -2778,7 +2806,8 @@ public class PbTrackerPlugin extends Plugin
 
 		try
 		{
-			syncClient.syncAt(capturedBackend, hash, name, pbs, skippedPbs.drain(), installSecret, new Callback()
+			syncClient.syncAt(capturedBackend, hash, name, pbs, skippedPbs.drain(), installSecret,
+				choice, rawPbsForSync(readRawPersonalBests()), preciseTimingEnabled, new Callback()
 			{
 				@Override
 				public void onFailure(Call call, IOException e)
@@ -2883,7 +2912,8 @@ public class PbTrackerPlugin extends Plugin
 		{
 			return;
 		}
-		syncClient.sync(hash, name, Map.of(), skippedPbs.drain(), installSecret, new Callback()
+		syncClient.syncAt(syncClient.apiBaseUrl(), hash, name, Map.of(), skippedPbs.drain(), installSecret,
+			syncClient.clanChoice(), rawPbsForSync(readRawPersonalBests()), preciseTimingEnabled, new Callback()
 		{
 			@Override
 			public void onFailure(Call call, IOException e)

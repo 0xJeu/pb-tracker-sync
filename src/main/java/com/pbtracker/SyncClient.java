@@ -1,7 +1,10 @@
 package com.pbtracker;
 
 import com.google.gson.Gson;
+import lombok.extern.slf4j.Slf4j;
+import okhttp3.Call;
 import okhttp3.Callback;
+import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -23,8 +26,10 @@ import java.util.stream.Collectors;
  * tracker backend: POSTs a player's personal bests, and (for the !pbr chat
  * command) does a blocking GET lookup of a player's synced PBs.
  */
+@Slf4j
 class SyncClient
 {
+	static final String DEFAULT_API_BASE_URL = "https://osrs-pb-tracker-backend.vercel.app";
 	private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 
 	private final OkHttpClient httpClient;
@@ -33,7 +38,58 @@ class SyncClient
 
 	String apiBaseUrl()
 	{
-		return config.apiBaseUrl() == null ? "" : config.apiBaseUrl().replaceAll("/+$", "");
+		String override = System.getProperty("pbtracker.apiBaseUrl");
+		return override == null || override.isBlank() ? DEFAULT_API_BASE_URL : override.trim().replaceAll("/+$", "");
+	}
+
+	static String normalizeClanServerUrl(String raw)
+	{
+		if (raw == null || raw.isBlank()) return null;
+		String value = raw.trim().replaceAll("/+$", "");
+		HttpUrl url = HttpUrl.parse(value);
+		if (url == null || !url.username().isEmpty() || !url.password().isEmpty()
+			|| url.query() != null || url.fragment() != null) return null;
+
+		String host = url.host();
+		if (host.endsWith(".")) host = host.substring(0, host.length() - 1);
+		if (host.equalsIgnoreCase(HttpUrl.parse(DEFAULT_API_BASE_URL).host())) return null;
+		return url.isHttps() || url.host().equals("localhost") || url.host().equals("127.0.0.1") ? value : null;
+	}
+
+	static final class ClanChoice
+	{
+		final String serverUrl;
+		final String clanCode;
+		final String legacyClanUrl;
+
+		private ClanChoice(String serverUrl, String clanCode, String legacyClanUrl)
+		{
+			this.serverUrl = serverUrl;
+			this.clanCode = clanCode;
+			this.legacyClanUrl = legacyClanUrl;
+		}
+
+		String destination(String backend)
+		{
+			return part(backend) + part(serverUrl) + part(clanCode) + part(legacyClanUrl);
+		}
+
+		private static String part(String value)
+		{
+			return value == null ? "-1:" : value.length() + ":" + value;
+		}
+	}
+
+	static ClanChoice clanChoice(String code, String server)
+	{
+		String url = normalizeClanServerUrl(server);
+		if (code != null && !code.isBlank()) return new ClanChoice(url, code.trim(), null);
+		return url == null ? new ClanChoice(null, "", null) : new ClanChoice(url, null, url);
+	}
+
+	ClanChoice clanChoice()
+	{
+		return clanChoice(config.clanCode(), config.clanServerUrl());
 	}
 
 	@Inject
@@ -64,24 +120,61 @@ class SyncClient
 	void syncAt(String capturedApiBase, String accountHash, String displayName, Map<String, Double> pbs,
 		List<SkippedPb> skipped, String installSecret, Callback callback)
 	{
-		if (pbs.isEmpty() && skipped.isEmpty())
-		{
-			return;
-		}
+		syncAt(capturedApiBase, accountHash, displayName, pbs, skipped, installSecret, clanChoice(), null, null, callback);
+	}
+
+	void syncAt(String base, String accountHash, String displayName, Map<String, Double> pbs,
+		List<SkippedPb> skipped, String installSecret, ClanChoice choice, Map<String, Double> rawPbs,
+		Boolean preciseTiming, Callback callback)
+	{
+		if (pbs.isEmpty() && skipped.isEmpty()) return;
 
 		SyncPayload payload = new SyncPayload(accountHash, displayName, pbs, installSecret,
 			skipped.isEmpty() ? null : skipped);
-		String json = gson.toJson(payload);
+		payload.rawPbs = rawPbs;
+		payload.preciseTiming = preciseTiming;
+		payload.clanCode = choice.clanCode;
+		payload.legacyClanUrl = choice.legacyClanUrl;
+		post(base, payload, callback);
+		sendClan(choice, accountHash, displayName, pbs, skipped, installSecret);
+	}
 
-		String base = capturedApiBase;
-		String url = base + "/api/sync";
-
+	private void post(String base, SyncPayload payload, Callback callback)
+	{
 		Request request = new Request.Builder()
-			.url(url)
-			.post(RequestBody.create(JSON, json))
+			.url(base + "/api/sync")
+			.post(RequestBody.create(JSON, gson.toJson(payload)))
 			.build();
-
 		httpClient.newCall(request).enqueue(callback);
+	}
+
+	void sendClan(ClanChoice choice, String hash, String name, Map<String, Double> pbs,
+		List<SkippedPb> skipped, String secret)
+	{
+		if (choice.serverUrl == null) return;
+		try
+		{
+			SyncPayload payload = new SyncPayload(hash, name, pbs, secret, skipped.isEmpty() ? null : skipped);
+			post(choice.serverUrl, payload, new Callback()
+			{
+				@Override
+				public void onFailure(Call call, IOException error)
+				{
+					log.debug("Clan sync failed");
+				}
+
+				@Override
+				public void onResponse(Call call, Response response)
+				{
+					response.close();
+					if (!response.isSuccessful()) log.debug("Clan sync returned {}", response.code());
+				}
+			});
+		}
+		catch (RuntimeException error)
+		{
+			log.debug("Could not enqueue clan sync");
+		}
 	}
 
 	SyncErrorResponse parseSyncErrorResponse(Response response)
@@ -328,6 +421,10 @@ class SyncClient
 		final String installSecret;
 		// Gson omits null, so older payloads are unchanged when nothing was skipped.
 		final List<SkippedPb> skipped;
+		Map<String, Double> rawPbs;
+		Boolean preciseTiming;
+		String clanCode;
+		String legacyClanUrl;
 
 		SyncPayload(String accountHash, String displayName, Map<String, Double> pbs, String installSecret,
 			List<SkippedPb> skipped)

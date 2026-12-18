@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * A SHA-256 digest identifying an exact (account, display name, PB set)
+ * A SHA-256 digest identifying an exact (account, display name, PB set, destination)
  * combination, used to decide whether an automatic sync payload has
  * actually changed since the last successful sync - including across
  * RuneLite restarts, unlike PbTrackerPlugin's in-memory
@@ -22,7 +22,13 @@ final class SyncFingerprint
 	{
 	}
 
+	// Preserve existing checklist, TFA and recovery storage keys.
 	static String compute(String accountHash, String displayName, Map<String, Double> pbs)
+	{
+		return compute(accountHash, displayName, pbs, null);
+	}
+
+	static String compute(String accountHash, String displayName, Map<String, Double> pbs, String destination)
 	{
 		String hash = accountHash == null ? "" : accountHash;
 		String normalizedName = normalizeDisplayName(displayName);
@@ -30,6 +36,10 @@ final class SyncFingerprint
 		StringBuilder canonical = new StringBuilder();
 		canonical.append(hash.length()).append(':').append(hash).append('|');
 		canonical.append(normalizedName.length()).append(':').append(normalizedName).append('|');
+		if (destination != null)
+		{
+			canonical.append(destination.length()).append(':').append(destination).append('|');
+		}
 		for (Map.Entry<String, Double> entry : new TreeMap<>(pbs).entrySet())
 		{
 			String key = entry.getKey();

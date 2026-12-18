@@ -1,0 +1,117 @@
+package com.pbtracker;
+
+import java.util.HashMap;
+import java.util.Map;
+import org.junit.Test;
+
+import static org.junit.Assert.*;
+
+public class ClanSettingsTest
+{
+	private static final String URL = "https://bot.claneurope.cc/api/webhook/pb";
+	private static final String NOTICE = "[PB Tracker] PB Tracker Sync now always syncs to PB Tracker, including the names and times of every personal best RuneLite records.";
+
+	static class Store implements PersistedFingerprintStore.ConfigStore
+	{
+		final Map<String, String> values = new HashMap<>();
+		public String get(String key) { return values.get(key); }
+		public void set(String key, String value) { values.put(key, value); }
+		public void unset(String key) { values.remove(key); }
+	}
+
+	@Test
+	public void validation()
+	{
+		assertEquals(URL, SyncClient.normalizeClanServerUrl(" " + URL + "/ "));
+		for (String local : new String[]{"http://localhost:3000", "http://127.0.0.1:3000"})
+		{
+			assertEquals(local, SyncClient.normalizeClanServerUrl(local));
+		}
+		for (String invalid : new String[]{"http://example.com", SyncClient.DEFAULT_API_BASE_URL,
+			"HTTPS://OSRS-PB-TRACKER-BACKEND.VERCEL.APP/", SyncClient.DEFAULT_API_BASE_URL + "./path",
+			URL + "?x", URL + "#x", "https://user:pass@example.com", " ", "not a url"})
+		{
+			assertNull(invalid, SyncClient.normalizeClanServerUrl(invalid));
+		}
+		String old = System.setProperty("pbtracker.apiBaseUrl", "http://127.0.0.1:5678");
+		try
+		{
+			assertNotNull(SyncClient.normalizeClanServerUrl("http://127.0.0.1:1234/api/webhook/pb"));
+		}
+		finally
+		{
+			if (old == null) System.clearProperty("pbtracker.apiBaseUrl");
+			else System.setProperty("pbtracker.apiBaseUrl", old);
+		}
+	}
+
+	@Test
+	public void migrationAndNoticeRunOnce()
+	{
+		assertEquals(URL, PbTrackerPlugin.migratedClanServerUrl(URL + "/", ""));
+		Store store = new Store();
+		store.set("apiBaseUrl", URL);
+		PbTrackerPlugin.migrateLegacyApiBaseUrl(store);
+		Map<String, String> expected = Map.of("clanServerUrl", URL, "clanUrlMigrated", "true");
+		assertEquals(expected, store.values);
+		PbTrackerPlugin.migrateLegacyApiBaseUrl(store);
+		assertEquals(expected, store.values);
+		assertEquals(NOTICE + " Your previous server (bot.claneurope.cc) is now your Clan server URL and still receives your syncs. Clear it in the plugin settings to stop.",
+			PbTrackerPlugin.takeUpdateNotice(store));
+		assertEquals(Map.of("clanServerUrl", URL, "updateNoticeShown", "true"), store.values);
+		assertNull(PbTrackerPlugin.takeUpdateNotice(store));
+	}
+
+	@Test
+	public void noMigration()
+	{
+		for (String old : new String[]{null, " ", SyncClient.DEFAULT_API_BASE_URL, "http://example.com", URL})
+		{
+			Store store = new Store();
+			if (URL.equals(old)) store.set("clanServerUrl", "https://existing.example");
+			Map<String, String> expected = Map.copyOf(store.values);
+			if (old != null) store.set("apiBaseUrl", old);
+			assertNull(PbTrackerPlugin.migratedClanServerUrl(old, store.get("clanServerUrl")));
+			PbTrackerPlugin.migrateLegacyApiBaseUrl(store);
+			assertEquals(expected, store.values);
+			assertEquals(NOTICE, PbTrackerPlugin.takeUpdateNotice(store));
+			assertNull(PbTrackerPlugin.takeUpdateNotice(store));
+		}
+	}
+
+	@Test
+	public void choiceAndDestination()
+	{
+		SyncClient.ClanChoice code = SyncClient.clanChoice(" k7qm-2xra ", URL);
+		assertEquals("k7qm-2xra", code.clanCode);
+		assertNull(code.legacyClanUrl);
+		SyncClient.ClanChoice legacy = SyncClient.clanChoice(" ", URL + "/");
+		assertNull(legacy.clanCode);
+		assertEquals(URL, legacy.legacyClanUrl);
+		SyncClient.ClanChoice clear = SyncClient.clanChoice("", "invalid");
+		assertEquals("", clear.clanCode);
+		assertNull(clear.legacyClanUrl);
+		String digest = SyncFingerprint.compute("a", "b", Map.of(), code.destination("ours"));
+		assertEquals(digest, SyncFingerprint.compute("a", "b", Map.of(), code.destination("ours")));
+		for (String other : new String[]{code.destination("other"), legacy.destination("ours"),
+			SyncClient.clanChoice("other", URL).destination("ours"),
+			SyncClient.clanChoice(code.clanCode, "").destination("ours")})
+		{
+			assertNotEquals(digest, SyncFingerprint.compute("a", "b", Map.of(), other));
+		}
+	}
+
+	@Test
+	public void rawKeysAreOnlyFilteredForFiniteValuesAndSize()
+	{
+		assertNull(PbTrackerPlugin.rawPbsForSync(Map.of()));
+		assertEquals(Map.of("chambers of xeric 2 players", 2d, "tztok-jad", 1d),
+			PbTrackerPlugin.rawPbsForSync(Map.of("chambers of xeric 2 players", 2d, "tztok-jad", 1d,
+				"x", Double.NaN, "y", Double.POSITIVE_INFINITY, "z", Double.NEGATIVE_INFINITY)));
+		Map<String, Double> input = new HashMap<>();
+		for (int i = 1500; i >= 1000; i--) input.put("boss" + i, (double) i);
+		Map<String, Double> capped = PbTrackerPlugin.rawPbsForSync(input);
+		input.remove("boss1500");
+		assertEquals(input, capped);
+	}
+}
