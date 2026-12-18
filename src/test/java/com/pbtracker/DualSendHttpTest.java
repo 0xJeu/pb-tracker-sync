@@ -6,6 +6,7 @@ import com.sun.net.httpserver.HttpServer;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
 import net.runelite.api.Player;
+import net.runelite.client.config.ConfigManager;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.EventListener;
@@ -16,6 +17,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -27,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
@@ -215,8 +218,7 @@ public class DualSendHttpTest
 		return field;
 	}
 
-	@Test
-	public void recoveryHoldSendsOnlyClanAndKeepsDiagnostics() throws Exception
+	private PbTrackerPlugin loggedInPlugin() throws Exception
 	{
 		PbTrackerPlugin plugin = new PbTrackerPlugin();
 		ClassLoader loader = getClass().getClassLoader();
@@ -237,15 +239,64 @@ public class DualSendHttpTest
 		field("recoveryRetryCoordinator").set(plugin, new InstallRecoveryRetryCoordinator(
 			System::currentTimeMillis, (task, delay) -> () -> {},
 			new PersistedRecoveryRetryStore(new ClanSettingsTest.Store()), hash -> {}, (hash, delay) -> delay));
+		return plugin;
+	}
+
+	private void syncAutomatically(PbTrackerPlugin plugin) throws Exception
+	{
+		Method sync = PbTrackerPlugin.class.getDeclaredMethod("syncPbs", Map.class);
+		sync.setAccessible(true);
+		sync.invoke(plugin, Map.of("Vorkath", 61.2));
+		awaitIdle();
+	}
+
+	private void syncNewSession(ClanSettingsTest.Store store) throws Exception
+	{
+		// Only the persisted fingerprint survives a restart, bypassing the in-memory cooldown.
+		PbTrackerPlugin plugin = loggedInPlugin();
+		field("persistentSyncCoordinator").set(plugin, new PersistentSyncCoordinator(
+			new PersistedFingerprintStore(store), new LocalProfileLoadCoordinator()));
+
+		// No RS profile. Suppress ConfigManager's scheduled background work.
+		Constructor<?> constructor = ConfigManager.class.getDeclaredConstructors()[0];
+		constructor.setAccessible(true);
+		ScheduledExecutorService executor = (ScheduledExecutorService) Proxy.newProxyInstance(
+			getClass().getClassLoader(), new Class<?>[]{ScheduledExecutorService.class},
+			(proxy, method, args) -> null);
+		field("configManager").set(plugin, constructor.newInstance(null, executor, null, null, GSON, null, null, null));
+		syncAutomatically(plugin);
+	}
+
+	@Test
+	public void changingClanCodeResendsUnchangedPbsAcrossSessions() throws Exception
+	{
+		ClanSettingsTest.Store store = new ClanSettingsTest.Store();
+		String key = PersistedFingerprintStore.configKeyFor("123");
+		code = "K7QM-2XRA";
+		syncNewSession(store);
+		String first = store.get(key);
+		assertNotNull(first);
+		syncNewSession(store);
+		assertEquals(1, ours.requests.size());
+
+		code = "ABCD-2345";
+		syncNewSession(store);
+		assertEquals(List.of("POST /api/sync", "POST /api/sync"), ours.requests);
+		assertEquals(code, ours.bodies.get(1).get("clanCode").getAsString());
+		assertNotNull(store.get(key));
+		assertNotEquals(first, store.get(key));
+	}
+
+	@Test
+	public void recoveryHoldSendsOnlyClanAndKeepsDiagnostics() throws Exception
+	{
+		PbTrackerPlugin plugin = loggedInPlugin();
 		InstallRecoveryCircuitBreaker breaker = (InstallRecoveryCircuitBreaker) field("installRecoveryCircuitBreaker").get(plugin);
 		breaker.recordMismatch("123", SyncClient.parseSyncErrorBody(GSON,
 			"{\"code\":\"INSTALL_SECRET_MISMATCH\"}"), System.currentTimeMillis());
 		SkippedPbQueue queue = (SkippedPbQueue) field("skippedPbs").get(plugin);
 		queue.add("Yama", 5d, "phase_leak");
-		Method sync = PbTrackerPlugin.class.getDeclaredMethod("syncPbs", Map.class);
-		sync.setAccessible(true);
-		sync.invoke(plugin, Map.of("Vorkath", 61.2));
-		awaitIdle();
+		syncAutomatically(plugin);
 		assertEquals(List.of(url + "/api/sync"), started);
 		assertTrue(ours.requests.isEmpty());
 		assertEquals(List.of("POST /api/webhook/pb/api/sync"), clan.requests);
