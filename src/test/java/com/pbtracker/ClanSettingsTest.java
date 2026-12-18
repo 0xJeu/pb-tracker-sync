@@ -20,6 +20,14 @@ public class ClanSettingsTest
 	}
 
 	@Test
+	public void chatNoticeUsesRuneLiteColors()
+	{
+		String expected = "<colHIGHLIGHT>[PB Tracker]<colNORMAL> Ready";
+		assertEquals(expected, PbTrackerPlugin.chatNotice("[PB Tracker] Ready").getRuneLiteFormattedMessage());
+		assertEquals(expected, PbTrackerPlugin.chatNotice("Ready").getRuneLiteFormattedMessage());
+	}
+
+	@Test
 	public void validation()
 	{
 		assertEquals(URL, SyncClient.normalizeClanServerUrl(" " + URL + "/ "));

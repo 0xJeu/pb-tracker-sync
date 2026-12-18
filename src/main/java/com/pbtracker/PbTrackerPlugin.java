@@ -20,8 +20,11 @@ import net.runelite.api.events.MenuEntryAdded;
 import net.runelite.api.events.WidgetLoaded;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
+import net.runelite.client.chat.ChatColorType;
 import net.runelite.client.chat.ChatCommandManager;
 import net.runelite.client.chat.ChatMessageBuilder;
+import net.runelite.client.chat.ChatMessageManager;
+import net.runelite.client.chat.QueuedMessage;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
@@ -321,6 +324,9 @@ public class PbTrackerPlugin extends Plugin
 
 	@Inject
 	private ChatCommandManager chatCommandManager;
+
+	@Inject
+	private ChatMessageManager chatMessageManager;
 
 	@Inject
 	private ScheduledExecutorService executor;
@@ -653,16 +659,26 @@ public class PbTrackerPlugin extends Plugin
 		}
 	}
 
+	static QueuedMessage chatNotice(String text)
+	{
+		String prefix = "[PB Tracker]";
+		String body = text.startsWith(prefix) ? text.substring(prefix.length()) : " " + text;
+		String formatted = new ChatMessageBuilder()
+			.append(ChatColorType.HIGHLIGHT).append(prefix)
+			.append(ChatColorType.NORMAL).append(body)
+			.build();
+		return QueuedMessage.builder()
+			.type(ChatMessageType.GAMEMESSAGE)
+			.runeLiteFormattedMessage(formatted)
+			.build();
+	}
+
 	private void onLoggedIn()
 	{
 		String notice = takeUpdateNotice(settings);
 		if (notice != null)
 		{
-			clientThread.invokeLater(() ->
-			{
-				String message = new ChatMessageBuilder().append(PbTrackerTheme.GOLD_LIGHT, notice).build();
-				client.addChatMessage(ChatMessageType.GAMEMESSAGE, "", message, "");
-			});
+			clientThread.invokeLater(() -> chatMessageManager.queue(chatNotice(notice)));
 		}
 		String currentAccountHash = String.valueOf(client.getAccountHash());
 		accountHash = currentAccountHash;
@@ -2551,8 +2567,7 @@ public class PbTrackerPlugin extends Plugin
 		}
 		if (preciseTimingReminder.shouldWarn(checklistScopeActive, enabled))
 		{
-			String message = new ChatMessageBuilder().append(PbTrackerTheme.GOLD_LIGHT, PreciseTimingReminder.CHAT).build();
-			client.addChatMessage(ChatMessageType.GAMEMESSAGE, "", message, "");
+			chatMessageManager.queue(chatNotice(PreciseTimingReminder.CHAT));
 		}
 	}
 
@@ -2696,8 +2711,7 @@ public class PbTrackerPlugin extends Plugin
 					&& client.getGameState() == GameState.LOGGED_IN && ticket.scope.equals(checklistScopeActive)
 					&& ticket.scope.equals(checklistScope(String.valueOf(client.getAccountHash()))))
 				{
-					String text = new ChatMessageBuilder().append(new Color(100, 220, 130), message).build();
-					client.addChatMessage(ChatMessageType.GAMEMESSAGE, "", text, "");
+					chatMessageManager.queue(chatNotice(message));
 				}
 				}
 			});
