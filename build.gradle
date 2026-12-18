@@ -33,6 +33,10 @@ tasks.withType(JavaCompile).configureEach {
     options.release.set(11)
 }
 
+test {
+    systemProperty 'pbtracker.apiBaseUrl', 'http://127.0.0.1:1'
+}
+
 // This is the important bit: `./gradlew run` compiles the plugin and boots
 // the actual RuneLite client with it pre-loaded, no need to clone the full
 // RuneLite source tree. See PbTrackerPluginTest.java.
@@ -40,6 +44,7 @@ tasks.register('run', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = pluginMainClass
 
+    if (project.hasProperty('apiBaseUrl')) systemProperty 'pbtracker.apiBaseUrl', project.property('apiBaseUrl')
     jvmArgs "-ea", "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED"
     args "--developer-mode", "--debug"
 }

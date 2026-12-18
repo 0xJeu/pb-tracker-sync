@@ -8,23 +8,34 @@ import net.runelite.client.config.ConfigItem;
 public interface PbTrackerConfig extends Config
 {
 	@ConfigItem(
-		keyName = "apiBaseUrl",
-		name = "API base URL",
-		description = "Base URL of your PB tracker backend, e.g. https://osrs-pb-tracker-backend.vercel.app",
-		warning = "Changing this will send your PB data to a different server instead of the default "
-			+ "PB Tracker leaderboard. Only change this if you're running your own backend or testing locally.",
+		keyName = "clanCode",
+		name = "Clan code",
+		description = "Optional. The code your clan gave you, to share your PBs with that clan through PB Tracker. Clear it to stop sharing.",
+		warning = "Your PB times and display name will be shared with the clan this code belongs to.",
 		position = 0
 	)
-	default String apiBaseUrl()
+	default String clanCode()
 	{
-		return "https://osrs-pb-tracker-backend.vercel.app";
+		return "";
+	}
+
+	@ConfigItem(
+		keyName = "clanServerUrl",
+		name = "Clan server URL",
+		description = "Optional. Your clan's server, which also receives each sync exactly as before and lets PB Tracker share your PBs with that clan. Clear it to stop both. Your PBs always sync to PB Tracker.",
+		warning = "Your account hash, display name, PB times and this installation's private sync key will also be sent to this server. Only enter a server your clan runs.",
+		position = 1
+	)
+	default String clanServerUrl()
+	{
+		return "";
 	}
 
 	@ConfigItem(
 		keyName = "autoSync",
 		name = "Auto-sync new PBs",
 		description = "Automatically send a PB to the server the moment RuneLite records a new one",
-		position = 1
+		position = 2
 	)
 	default boolean autoSync()
 	{
@@ -35,7 +46,7 @@ public interface PbTrackerConfig extends Config
 		keyName = "syncOnLogin",
 		name = "Sync all PBs on login",
 		description = "Bulk-upload every known PB shortly after logging in",
-		position = 2
+		position = 3
 	)
 	default boolean syncOnLogin()
 	{
@@ -46,7 +57,7 @@ public interface PbTrackerConfig extends Config
 		keyName = "syncNow",
 		name = "Sync all PBs now",
 		description = "Check to trigger an immediate bulk sync. Uncheck and check again to trigger another one.",
-		position = 3
+		position = 4
 	)
 	default boolean syncNow()
 	{
@@ -59,7 +70,7 @@ public interface PbTrackerConfig extends Config
 		description = "For display only - RuneLite doesn't support a true read-only field here, "
 			+ "so this is technically editable, but it's overwritten on every sync and typing in "
 			+ "it has no other effect.",
-		position = 4
+		position = 5
 	)
 	default String syncStatus()
 	{
@@ -71,7 +82,7 @@ public interface PbTrackerConfig extends Config
 		name = "Copy raw PB data to clipboard",
 		description = "Toggle this (either direction) to copy every raw personalbest.* "
 			+ "value RuneLite has cached, and whether it would sync as-is, to your clipboard.",
-		position = 5
+		position = 6
 	)
 	default boolean dumpRawPbs()
 	{
@@ -82,7 +93,7 @@ public interface PbTrackerConfig extends Config
 		keyName = "openProfile",
 		name = "Open my profile in browser",
 		description = "Toggle this (either direction) to open your PB tracker profile page in your browser.",
-		position = 6
+		position = 7
 	)
 	default boolean openProfile()
 	{
@@ -94,7 +105,7 @@ public interface PbTrackerConfig extends Config
 		name = "Enable !pbr command",
 		description = "Type !pbr <boss> in chat (e.g. \"!pbr tob\") to see your personal best and leaderboard "
 			+ "rank for that boss, looked up from the PB tracker site.",
-		position = 7
+		position = 8
 	)
 	default boolean pbrCommand()
 	{
@@ -106,7 +117,7 @@ public interface PbTrackerConfig extends Config
 		name = "Right-click PB lookup",
 		description = "Add a \"Search PB\" right-click option on other players, matching the in-game "
 			+ "hiscore lookup option - opens the side panel's Search tab with their PBs.",
-		position = 8
+		position = 9
 	)
 	default boolean rightClickLookup()
 	{
@@ -118,7 +129,7 @@ public interface PbTrackerConfig extends Config
 		name = "Show \"Overall\" times",
 		description = "Show \"Overall\" times when a raid's team-size breakdown is expanded in the side "
 			+ "panel. Uncheck to hide them if you only care about Room times.",
-		position = 9
+		position = 10
 	)
 	default boolean showOverallVariants()
 	{
@@ -130,7 +141,7 @@ public interface PbTrackerConfig extends Config
 		name = "Show \"Room\" times",
 		description = "Show \"Room\" times when a raid's team-size breakdown is expanded in the side "
 			+ "panel. Uncheck to hide them if you only care about Overall times.",
-		position = 10
+		position = 11
 	)
 	default boolean showRoomVariants()
 	{

@@ -56,7 +56,7 @@ public class PersistentSyncCoordinatorTest
 			String currentAccountHash,
 			SyncClient.SyncResponseDto outcome)
 		{
-			String fingerprint = SyncFingerprint.compute(accountHash, displayName, pbs);
+			String fingerprint = SyncFingerprint.compute(accountHash, displayName, pbs, "backend");
 			if (coordinator.shouldSkip(force, accountHash, fingerprint))
 			{
 				return false;
@@ -138,12 +138,12 @@ public class PersistentSyncCoordinatorTest
 		Map<String, Double> failedPbs = pbs();
 		harness.attempt(false, "failed-account", NAME, failedPbs, false, "failed-account", null);
 		assertFalse(store.matches(
-			"failed-account", SyncFingerprint.compute("failed-account", NAME, failedPbs)));
+			"failed-account", SyncFingerprint.compute("failed-account", NAME, failedPbs, "backend")));
 
 		Map<String, Double> rejectedPbs = pbs();
 		harness.attempt(false, "rejected-account", NAME, rejectedPbs, false, "rejected-account", null);
 		assertFalse(store.matches(
-			"rejected-account", SyncFingerprint.compute("rejected-account", NAME, rejectedPbs)));
+			"rejected-account", SyncFingerprint.compute("rejected-account", NAME, rejectedPbs, "backend")));
 		assertEquals(2, harness.httpCalls);
 	}
 
@@ -162,7 +162,7 @@ public class PersistentSyncCoordinatorTest
 			false, ACCOUNT, NAME, pbs(), true, ACCOUNT, changedOutcome());
 
 		assertTrue(refreshRequested);
-		assertTrue(store.matches(ACCOUNT, SyncFingerprint.compute(ACCOUNT, NAME, pbs())));
+		assertTrue(store.matches(ACCOUNT, SyncFingerprint.compute(ACCOUNT, NAME, pbs(), "backend")));
 		assertEquals(
 			LocalProfileLoadCoordinator.Decision.LOAD,
 			localProfiles.onLoginState(ACCOUNT, NAME, 2_000L));
@@ -183,7 +183,7 @@ public class PersistentSyncCoordinatorTest
 			false, ACCOUNT, NAME, pbs(), true, "current-account", changedOutcome());
 
 		assertFalse(refreshRequested);
-		assertTrue(store.matches(ACCOUNT, SyncFingerprint.compute(ACCOUNT, NAME, pbs())));
+		assertTrue(store.matches(ACCOUNT, SyncFingerprint.compute(ACCOUNT, NAME, pbs(), "backend")));
 		assertEquals(
 			LocalProfileLoadCoordinator.Decision.SKIP_ALREADY_LOADED,
 			localProfiles.onLoginState("current-account", "Current Player", 2_000L));
@@ -197,7 +197,7 @@ public class PersistentSyncCoordinatorTest
 		PersistentSyncCoordinator coordinator = new PersistentSyncCoordinator(
 			store, new LocalProfileLoadCoordinator());
 		InstallRecoveryCircuitBreaker breaker = new InstallRecoveryCircuitBreaker();
-		String fingerprint = SyncFingerprint.compute(ACCOUNT, NAME, pbs());
+		String fingerprint = SyncFingerprint.compute(ACCOUNT, NAME, pbs(), "backend");
 
 		coordinator.complete(true, ACCOUNT, ACCOUNT, fingerprint, changedOutcome());
 		assertTrue(coordinator.shouldSkip(false, ACCOUNT, fingerprint));
@@ -220,7 +220,7 @@ public class PersistentSyncCoordinatorTest
 		PersistentSyncCoordinator coordinator = new PersistentSyncCoordinator(
 			new PersistedFingerprintStore(persistedConfig), new LocalProfileLoadCoordinator());
 		InstallRecoveryCircuitBreaker breaker = new InstallRecoveryCircuitBreaker();
-		String fingerprint = SyncFingerprint.compute(ACCOUNT, NAME, pbs());
+		String fingerprint = SyncFingerprint.compute(ACCOUNT, NAME, pbs(), "backend");
 		coordinator.complete(true, ACCOUNT, ACCOUNT, fingerprint, changedOutcome());
 
 		SyncClient.SyncErrorResponse pending = SyncClient.parseSyncErrorBody(

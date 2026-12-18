@@ -25,14 +25,14 @@ public class SyncFingerprintTest
 		b.put("zulrah", 42.6);
 
 		assertEquals(
-			SyncFingerprint.compute("acct-a", "Zezima", a),
-			SyncFingerprint.compute("acct-a", "Zezima", b));
+			SyncFingerprint.compute("acct-a", "Zezima", a, "backend"),
+			SyncFingerprint.compute("acct-a", "Zezima", b, "backend"));
 	}
 
 	@Test
 	public void producesA64CharacterHexDigest()
 	{
-		String fingerprint = SyncFingerprint.compute("acct-a", "Zezima", new TreeMap<>());
+		String fingerprint = SyncFingerprint.compute("acct-a", "Zezima", new TreeMap<>(), "backend");
 		assertEquals(64, fingerprint.length());
 		assertTrue(fingerprint.matches("[0-9a-f]{64}"));
 	}
@@ -44,8 +44,8 @@ public class SyncFingerprintTest
 		pbs.put("zulrah", 42.6);
 
 		assertNotEquals(
-			SyncFingerprint.compute("acct-a", "Zezima", pbs),
-			SyncFingerprint.compute("acct-b", "Zezima", pbs));
+			SyncFingerprint.compute("acct-a", "Zezima", pbs, "backend"),
+			SyncFingerprint.compute("acct-b", "Zezima", pbs, "backend"));
 	}
 
 	@Test
@@ -55,8 +55,8 @@ public class SyncFingerprintTest
 		pbs.put("zulrah", 42.6);
 
 		assertNotEquals(
-			SyncFingerprint.compute("acct-a", "Zezima", pbs),
-			SyncFingerprint.compute("acct-a", "ZezimaTwo", pbs));
+			SyncFingerprint.compute("acct-a", "Zezima", pbs, "backend"),
+			SyncFingerprint.compute("acct-a", "ZezimaTwo", pbs, "backend"));
 	}
 
 	@Test
@@ -66,8 +66,8 @@ public class SyncFingerprintTest
 		pbs.put("zulrah", 42.6);
 
 		assertEquals(
-			SyncFingerprint.compute("acct-a", "Zezima", pbs),
-			SyncFingerprint.compute("acct-a", "  ZEZIMA  ", pbs));
+			SyncFingerprint.compute("acct-a", "Zezima", pbs, "backend"),
+			SyncFingerprint.compute("acct-a", "  ZEZIMA  ", pbs, "backend"));
 	}
 
 	@Test
@@ -79,9 +79,9 @@ public class SyncFingerprintTest
 		try
 		{
 			Locale.setDefault(Locale.ENGLISH);
-			String english = SyncFingerprint.compute("acct-a", "IRON", pbs);
+			String english = SyncFingerprint.compute("acct-a", "IRON", pbs, "backend");
 			Locale.setDefault(new Locale("tr", "TR"));
-			assertEquals(english, SyncFingerprint.compute("acct-a", "IRON", pbs));
+			assertEquals(english, SyncFingerprint.compute("acct-a", "IRON", pbs, "backend"));
 		}
 		finally
 		{
@@ -99,8 +99,8 @@ public class SyncFingerprintTest
 		b.put("zulrah", 42.5);
 
 		assertNotEquals(
-			SyncFingerprint.compute("acct-a", "Zezima", a),
-			SyncFingerprint.compute("acct-a", "Zezima", b));
+			SyncFingerprint.compute("acct-a", "Zezima", a, "backend"),
+			SyncFingerprint.compute("acct-a", "Zezima", b, "backend"));
 	}
 
 	@Test
@@ -114,8 +114,8 @@ public class SyncFingerprintTest
 		b.put("vorkath", 78.0);
 
 		assertNotEquals(
-			SyncFingerprint.compute("acct-a", "Zezima", a),
-			SyncFingerprint.compute("acct-a", "Zezima", b));
+			SyncFingerprint.compute("acct-a", "Zezima", a, "backend"),
+			SyncFingerprint.compute("acct-a", "Zezima", b, "backend"));
 	}
 
 	@Test
@@ -125,8 +125,8 @@ public class SyncFingerprintTest
 		pbs.put("zulrah", 42.6);
 
 		assertNotEquals(
-			SyncFingerprint.compute("x|y", "z", pbs),
-			SyncFingerprint.compute("x", "y|z", pbs));
+			SyncFingerprint.compute("x|y", "z", pbs, "backend"),
+			SyncFingerprint.compute("x", "y|z", pbs, "backend"));
 	}
 
 	@Test
@@ -136,7 +136,7 @@ public class SyncFingerprintTest
 		pbs.put("zulrah", 42.6);
 
 		assertEquals(
-			SyncFingerprint.compute("acct-a", "Zezima", pbs),
-			SyncFingerprint.compute("acct-a", "Zezima", pbs));
+			SyncFingerprint.compute("acct-a", "Zezima", pbs, "backend"),
+			SyncFingerprint.compute("acct-a", "Zezima", pbs, "backend"));
 	}
 }

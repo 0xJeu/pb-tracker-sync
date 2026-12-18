@@ -25,7 +25,8 @@ plugin's Configuration screen (wrench icon → search "PB Tracker Sync").
 
 | Setting | Description | Default |
 |---|---|---|
-| API base URL | Base URL of your PB tracker backend. Changing it prompts a Yes/No confirmation, since pointing it at the wrong server means your PBs stop reaching the real leaderboard without any obvious error | `https://osrs-pb-tracker-backend.vercel.app` |
+| Clan code | Share PB times and your display name through PB Tracker using the code your clan gave you. | Empty |
+| Clan server URL | Send a second copy directly to your clan server and, when Clan code is blank, enroll through PB Tracker. Clearing this URL stops both the direct send and URL-based enrollment. | Empty |
 | Auto-sync new PBs | Push a PB the moment RuneLite records one | On |
 | Sync all PBs on login | Bulk-upload every known PB shortly after login | On |
 | Sync all PBs now | Check to trigger an immediate bulk sync. Uncheck and check again to trigger another one | Off |
@@ -35,38 +36,31 @@ plugin's Configuration screen (wrench icon → search "PB Tracker Sync").
 
 ## Building / testing locally
 
-The plugin defaults to the hosted PB tracker backend. For local development,
-point **API base URL** at whatever PB tracker backend you're running.
-
-Prerequisites:
-
-- JDK 11+
-- Gradle
-
-Run the plugin in a local RuneLite client:
+With JDK 17 and Gradle, launch RuneLite with the plugin pre-loaded and a local backend:
 
 ```bash
-gradle run
+gradle run -PapiBaseUrl=http://localhost:3000
 ```
-
-The `run` task compiles the plugin and launches RuneLite in developer mode
-with `PB Tracker Sync` pre-loaded. In RuneLite, open the Configuration panel,
-search for `PB Tracker Sync`, and set **API base URL** to your backend before
-testing sync behavior.
 
 ## Privacy note
 
-This plugin sends your account hash (RuneLite's stable per-account
-identifier, not your password or any Jagex credential), your current
-in-game display name, and your synced boss personal-best times to whatever
-server is configured under **API base URL**.
+Sync to PB Tracker is always on. PB Tracker receives your account hash, display
+name, PB times, private install key, every raw personal best value from RuneLite
+(`personalbest.*` in `rawPbs`, up to 500 finite values), and your precise-timing
+setting when known. The community leaderboard is public and operated by the
+plugin author, unaffiliated with Jagex or RuneLite.
 
-By default that's `https://osrs-pb-tracker-backend.vercel.app`, a shared
-community leaderboard server operated by the plugin's author — not an
-official Jagex or RuneLite service. Your data is used to populate that
-public leaderboard, viewable by anyone. If you'd rather not share your data
-with that server, point **API base URL** at your own self-hosted backend
-(see "Building / testing locally" above) or a different one you trust.
+With a Clan server URL, the same sync request as before, including your account
+hash, display name, PB times, skipped diagnostics and **private install key**,
+also goes to that server. Only use a server your clan runs. The direct copy
+excludes raw values, precise timing and clan settings. With a Clan code,
+PB Tracker shares PB times and your display name with that clan.
+To leave a clan, clear the field you filled in. If both fields are set,
+clearing the code leaves URL-based sharing active.
+
+On first startup, a valid custom API base URL moves to Clan server URL if
+that field is empty. The old setting is removed. A one-time login chat
+notice explains mandatory sync and names the migrated server, if any.
 
 ## Install mismatch recovery
 
