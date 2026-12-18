@@ -37,11 +37,9 @@ public class ClanSettingsTest
 		assertEquals(expected, PbTrackerPlugin.chatNotice("Ready").getRuneLiteFormattedMessage());
 	}
 
-	@Test
-	public void loginQueuesUpdateNoticeOnlyOnce() throws Exception
+	private static class ChatQueue
 	{
-		Store settings = new Store();
-		ClientThread thread = new ClientThread()
+		final ClientThread thread = new ClientThread()
 		{
 			@Override
 			public void invokeLater(Runnable task)
@@ -50,22 +48,61 @@ public class ClanSettingsTest
 			}
 		};
 
-		// RuneLite exposes neither the manager constructor nor its pending messages.
-		Constructor<?> constructor = ChatMessageManager.class.getDeclaredConstructors()[0];
-		constructor.setAccessible(true);
-		ChatMessageManager manager = (ChatMessageManager) constructor.newInstance(null, null, thread, new EventBus());
-		Field pending = ChatMessageManager.class.getDeclaredField("queuedMessages");
-		pending.setAccessible(true);
-		Queue<?> messages = (Queue<?>) pending.get(manager);
+		final ChatMessageManager manager;
+		final Queue<?> messages;
 
-		PbTrackerPlugin.queueUpdateNotice(settings, thread, manager);
-		assertEquals(1, messages.size());
-		QueuedMessage message = (QueuedMessage) messages.remove();
-		assertEquals(PbTrackerPlugin.chatNotice(NOTICE).getRuneLiteFormattedMessage(),
-			message.getRuneLiteFormattedMessage());
+		ChatQueue() throws Exception
+		{
+			// RuneLite exposes neither the manager constructor nor its pending messages.
+			Constructor<?> constructor = ChatMessageManager.class.getDeclaredConstructors()[0];
+			constructor.setAccessible(true);
+			manager = (ChatMessageManager) constructor.newInstance(null, null, thread, new EventBus());
+			Field pending = ChatMessageManager.class.getDeclaredField("queuedMessages");
+			pending.setAccessible(true);
+			messages = (Queue<?>) pending.get(manager);
+		}
 
-		PbTrackerPlugin.queueUpdateNotice(settings, thread, manager);
-		assertTrue(messages.isEmpty());
+		void assertOnly(String text)
+		{
+			assertEquals(1, messages.size());
+			QueuedMessage message = (QueuedMessage) messages.remove();
+			assertEquals(PbTrackerPlugin.chatNotice(text).getRuneLiteFormattedMessage(),
+				message.getRuneLiteFormattedMessage());
+		}
+	}
+
+	@Test
+	public void loginQueuesUpdateNoticeOnlyOnce() throws Exception
+	{
+		Store settings = new Store();
+		ChatQueue chat = new ChatQueue();
+		PbTrackerPlugin.queueUpdateNotice(settings, chat.thread, chat.manager);
+		chat.assertOnly(NOTICE);
+		PbTrackerPlugin.queueUpdateNotice(settings, chat.thread, chat.manager);
+		assertTrue(chat.messages.isEmpty());
+	}
+
+	@Test
+	public void timingReminderQueuesOnceWhenDisabled() throws Exception
+	{
+		ChatQueue chat = new ChatQueue();
+		PreciseTimingReminder reminder = new PreciseTimingReminder();
+		PbTrackerPlugin.queueTimingReminder(reminder, "player", true, chat.manager);
+		assertTrue(chat.messages.isEmpty());
+		PbTrackerPlugin.queueTimingReminder(reminder, "player", false, chat.manager);
+		chat.assertOnly(PreciseTimingReminder.CHAT);
+		PbTrackerPlugin.queueTimingReminder(reminder, "player", false, chat.manager);
+		assertTrue(chat.messages.isEmpty());
+	}
+
+	@Test
+	public void checklistFeedbackQueuesOnlyForCurrentScope() throws Exception
+	{
+		ChatQueue chat = new ChatQueue();
+		PbTrackerPlugin.queueChecklistFeedback("player", "other", "Confirmed", chat.manager);
+		assertTrue(chat.messages.isEmpty());
+		PbTrackerPlugin.queueChecklistFeedback("player", "player", "Confirmed", chat.manager);
+		chat.assertOnly("Confirmed");
 	}
 
 	@Test

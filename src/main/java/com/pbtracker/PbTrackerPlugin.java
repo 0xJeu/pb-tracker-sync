@@ -2572,7 +2572,13 @@ public class PbTrackerPlugin extends Plugin
 			preciseTimingEnabled = enabled;
 			refreshChecklist(checklistScopeActive);
 		}
-		if (preciseTimingReminder.shouldWarn(checklistScopeActive, enabled))
+		queueTimingReminder(preciseTimingReminder, checklistScopeActive, enabled, chatMessageManager);
+	}
+
+	static void queueTimingReminder(PreciseTimingReminder reminder, String scope, Boolean enabled,
+		ChatMessageManager chatMessageManager)
+	{
+		if (reminder.shouldWarn(scope, enabled))
 		{
 			chatMessageManager.queue(chatNotice(PreciseTimingReminder.CHAT));
 		}
@@ -2713,16 +2719,25 @@ public class PbTrackerPlugin extends Plugin
 			{
 				synchronized (tracker)
 				{
-				// Drop late feedback after logout, account switch or endpoint change.
-				if (tracker == checklistTracker && generation == tracker.generation()
-					&& client.getGameState() == GameState.LOGGED_IN && ticket.scope.equals(checklistScopeActive)
-					&& ticket.scope.equals(checklistScope(String.valueOf(client.getAccountHash()))))
-				{
-					chatMessageManager.queue(chatNotice(message));
-				}
+					// Drop late feedback after logout, account switch or endpoint change.
+					if (tracker == checklistTracker && generation == tracker.generation()
+						&& client.getGameState() == GameState.LOGGED_IN && ticket.scope.equals(checklistScopeActive))
+					{
+						queueChecklistFeedback(ticket.scope, checklistScope(String.valueOf(client.getAccountHash())),
+							message, chatMessageManager);
+					}
 				}
 			});
 		});
+	}
+
+	static void queueChecklistFeedback(String ticketScope, String currentScope, String message,
+		ChatMessageManager chatMessageManager)
+	{
+		if (ticketScope.equals(currentScope))
+		{
+			chatMessageManager.queue(chatNotice(message));
+		}
 	}
 
 	private void syncPbs(Map<String, Double> pbs, String statusNote, boolean force, String startedStatus)
