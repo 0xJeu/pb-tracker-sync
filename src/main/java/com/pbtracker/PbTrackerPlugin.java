@@ -20,6 +20,7 @@ import net.runelite.api.events.MenuEntryAdded;
 import net.runelite.api.events.WidgetLoaded;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
+import net.runelite.client.callback.ClientThread;
 import net.runelite.client.chat.ChatColorType;
 import net.runelite.client.chat.ChatCommandManager;
 import net.runelite.client.chat.ChatMessageBuilder;
@@ -308,7 +309,7 @@ public class PbTrackerPlugin extends Plugin
 	private Client client;
 
 	@Inject
-	private net.runelite.client.callback.ClientThread clientThread;
+	private ClientThread clientThread;
 
 	@Inject
 	private net.runelite.client.ui.overlay.OverlayManager overlayManager;
@@ -673,13 +674,19 @@ public class PbTrackerPlugin extends Plugin
 			.build();
 	}
 
-	private void onLoggedIn()
+	static void queueUpdateNotice(PersistedFingerprintStore.ConfigStore settings,
+		ClientThread clientThread, ChatMessageManager chatMessageManager)
 	{
 		String notice = takeUpdateNotice(settings);
 		if (notice != null)
 		{
 			clientThread.invokeLater(() -> chatMessageManager.queue(chatNotice(notice)));
 		}
+	}
+
+	private void onLoggedIn()
+	{
+		queueUpdateNotice(settings, clientThread, chatMessageManager);
 		String currentAccountHash = String.valueOf(client.getAccountHash());
 		accountHash = currentAccountHash;
 		String scope = checklistScope(currentAccountHash);

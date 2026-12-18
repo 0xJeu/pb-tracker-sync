@@ -1,7 +1,15 @@
 package com.pbtracker;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Queue;
+import net.runelite.api.ChatMessageType;
+import net.runelite.client.callback.ClientThread;
+import net.runelite.client.chat.ChatMessageManager;
+import net.runelite.client.chat.QueuedMessage;
+import net.runelite.client.eventbus.EventBus;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
@@ -23,8 +31,41 @@ public class ClanSettingsTest
 	public void chatNoticeUsesRuneLiteColors()
 	{
 		String expected = "<colHIGHLIGHT>[PB Tracker]<colNORMAL> Ready";
-		assertEquals(expected, PbTrackerPlugin.chatNotice("[PB Tracker] Ready").getRuneLiteFormattedMessage());
+		QueuedMessage notice = PbTrackerPlugin.chatNotice("[PB Tracker] Ready");
+		assertEquals(ChatMessageType.GAMEMESSAGE, notice.getType());
+		assertEquals(expected, notice.getRuneLiteFormattedMessage());
 		assertEquals(expected, PbTrackerPlugin.chatNotice("Ready").getRuneLiteFormattedMessage());
+	}
+
+	@Test
+	public void loginQueuesUpdateNoticeOnlyOnce() throws Exception
+	{
+		Store settings = new Store();
+		ClientThread thread = new ClientThread()
+		{
+			@Override
+			public void invokeLater(Runnable task)
+			{
+				task.run();
+			}
+		};
+
+		// RuneLite exposes neither the manager constructor nor its pending messages.
+		Constructor<?> constructor = ChatMessageManager.class.getDeclaredConstructors()[0];
+		constructor.setAccessible(true);
+		ChatMessageManager manager = (ChatMessageManager) constructor.newInstance(null, null, thread, new EventBus());
+		Field pending = ChatMessageManager.class.getDeclaredField("queuedMessages");
+		pending.setAccessible(true);
+		Queue<?> messages = (Queue<?>) pending.get(manager);
+
+		PbTrackerPlugin.queueUpdateNotice(settings, thread, manager);
+		assertEquals(1, messages.size());
+		QueuedMessage message = (QueuedMessage) messages.remove();
+		assertEquals(PbTrackerPlugin.chatNotice(NOTICE).getRuneLiteFormattedMessage(),
+			message.getRuneLiteFormattedMessage());
+
+		PbTrackerPlugin.queueUpdateNotice(settings, thread, manager);
+		assertTrue(messages.isEmpty());
 	}
 
 	@Test
